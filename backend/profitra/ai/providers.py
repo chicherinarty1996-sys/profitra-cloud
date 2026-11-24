@@ -96,7 +96,7 @@ class OpenRouterProvider(_OpenAICompatibleProvider):
         super().__init__(
             name="openrouter", api_key=settings.openrouter_api_key,
             base_url="https://openrouter.ai/api/v1",
-            model=settings.llm_model, settings=settings,
+            model=settings.openrouter_model, settings=settings,
             headers={"HTTP-Referer": "https://github.com/profitra", "X-Title": "PROFITRA"},
         )
 
@@ -106,7 +106,7 @@ class GeminiProvider:
 
     def __init__(self, settings: Settings) -> None:
         self._api_key = settings.gemini_api_key
-        self.model = settings.llm_model if settings.llm_model.startswith("gemini") else "gemini-2.0-flash"
+        self.model = settings.gemini_model
         self._settings = settings
 
     @property

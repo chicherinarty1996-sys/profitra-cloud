@@ -12,7 +12,7 @@ interpretation. Never use a paid model or add payment details.
    ```
    PROFITRA_LLM_PROVIDER=groq
    PROFITRA_GROQ_API_KEY=<your key>
-   PROFITRA_LLM_MODEL=llama-3.3-70b-versatile
+   PROFITRA_LLM_MODEL=openai/gpt-oss-120b
    ```
 
 ## Google Gemini
@@ -22,7 +22,7 @@ interpretation. Never use a paid model or add payment details.
    ```
    PROFITRA_LLM_PROVIDER=gemini
    PROFITRA_GEMINI_API_KEY=<your key>
-   PROFITRA_LLM_MODEL=gemini-2.0-flash
+   PROFITRA_LLM_MODEL=gemini-3.8-flash
    ```
 
 ## OpenRouter (free models only)
@@ -35,6 +35,16 @@ interpretation. Never use a paid model or add payment details.
    PROFITRA_OPENROUTER_API_KEY=<your key>
    PROFITRA_LLM_MODEL=<model>:free
    ```
+
+## Automatic failover
+
+The platform tries providers in `PROFITRA_LLM_PROVIDER_ORDER` (default
+`groq,gemini,openrouter`). On an API error, rate limit (429) or timeout the
+current provider gets a 5-minute cooldown and the next free provider is used.
+A real deployment currently uses `groq,openrouter,gemini` because Google's free
+endpoint can return 503 under load. OpenRouter must use a model whose ID ends
+in `:free`; the configured slug is
+`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`. No paid model is ever selected.
 
 ## Quota protection
 

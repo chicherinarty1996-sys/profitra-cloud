@@ -78,7 +78,9 @@ class Settings(BaseSettings):
     # Cloud LLM
     llm_provider: LLMProviderName = LLMProviderName.GROQ
     llm_provider_order: str = "groq,gemini,openrouter"
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-3.8-flash"
+    openrouter_model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
     groq_api_key: str = ""
     gemini_api_key: str = ""
     openrouter_api_key: str = ""

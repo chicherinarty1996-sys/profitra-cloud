@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     kraken_pairs: str = "XBT/USD,ETH/USD,SOL/USD"
     market_universe_auto: bool = True
     market_universe_size: int = 24
-    market_candidates_per_cycle: int = 8
+    market_candidates_per_cycle: int = 16
     market_scan_interval_seconds: int = 300
     kraken_requests_per_minute: int = 20
 
@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # Execution
     order_idempotency_ttl_seconds: int = 86400
     quote_max_age_seconds: int = 60
+    paper_take_profit_pct: float = 2.0
+    paper_stop_loss_pct: float = 1.0
+    paper_min_opportunity_score: float = 0.20
 
     # Backups
     backup_enabled: bool = True

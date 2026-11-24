@@ -33,6 +33,7 @@ from profitra.news.analyst import NewsAnalyst
 from profitra.news.sources import RSSNewsSource
 from profitra.portfolio.manager import PortfolioManager
 from profitra.risk.manager import RiskManager
+from profitra.strategies.base import TradeProposal
 from profitra.strategies.engine import StrategyEngine
 from profitra.strategies.registry import StrategyRegistry
 
@@ -134,13 +135,20 @@ class ProfitRaApplication:
             started = utcnow()
             result: dict[str, Any] = {
                 "started_at": started.isoformat(), "opportunities": 0,
-                "proposals": 0, "submitted": 0, "blocked": 0, "errors": [],
+                "proposals": 0, "submitted": 0, "blocked": 0, "closed": 0, "errors": [],
             }
             try:
-                opportunities = await self.scanner.scan(force=True)
+                effective_mode = await self.lifecycle.effective_mode()
+                min_score = (
+                    self.settings.paper_min_opportunity_score
+                    if effective_mode == "PAPER" else 0.35
+                )
+                opportunities = await self.scanner.scan(force=True, min_score=min_score)
                 result["opportunities"] = len(opportunities)
                 prices = await self.portfolio.latest_prices()
-                for opportunity in opportunities[:3]:
+                tickers = {o.symbol: o.ticker for o in opportunities}
+                result["closed"] = await self._manage_positions(prices, tickers)
+                for opportunity in opportunities[:8]:
                     try:
                         await self._process_opportunity(opportunity, prices, result)
                     except ProfitRaError as exc:
@@ -214,9 +222,54 @@ class ProfitRaApplication:
         for check in (db_check, lifecycle_check, risk_check, market_check, executor_check):
             self.lifecycle.register(check.__name__.replace("_check", ""), check)
 
+    async def _manage_positions(
+        self, prices: dict[str, float], tickers: dict[str, object]
+    ) -> int:
+        """Close paper positions on take-profit/stop-loss or a bearish signal."""
+        state = await self.portfolio.state(prices)
+        closed = 0
+        for position in state.positions:
+            ticker = tickers.get(position["symbol"])
+            if ticker is None:
+                try:
+                    ticker = await self.data.get_ticker(position["symbol"])
+                except Exception as exc:  # noqa: BLE001 - keep until a fresh quote exists
+                    logger.warning("cannot manage position without a quote", extra={
+                        "symbol": position["symbol"], "error": str(exc)[:120],
+                    })
+                    continue
+            entry = float(position["entry_price"]) or 0
+            if entry <= 0:
+                continue
+            move_pct = (float(getattr(ticker, "last", 0)) - entry) / entry * 100
+            reason = ""
+            if move_pct >= self.settings.paper_take_profit_pct:
+                reason = "take profit"
+            elif move_pct <= -self.settings.paper_stop_loss_pct:
+                reason = "stop loss"
+            elif position["symbol"] in tickers and any(
+                o.direction == "SHORT" for o in self.scanner.last_results
+                if o.symbol == position["symbol"]
+            ):
+                reason = "bearish confluence"
+            if not reason:
+                continue
+            execution = await self.execution.close(
+                position["id"], ticker, reason=reason  # type: ignore[arg-type]
+            )
+            if execution.fill is not None:
+                closed += 1
+                logger.info("paper position closed", extra={
+                    "symbol": position["symbol"], "reason": reason, "move_pct": round(move_pct, 3),
+                })
+        return closed
+
     async def _process_opportunity(
         self, opportunity: Opportunity, prices: dict[str, float], result: dict[str, Any]
     ) -> None:
+        if opportunity.direction == "SHORT":
+            # Spot-only: SHORT is an exit signal, never a new short position.
+            return
         context = {
             "symbol": opportunity.symbol,
             "analysis": opportunity.analysis.as_dict(),
@@ -248,10 +301,28 @@ class ProfitRaApplication:
             opportunity.symbol, await self.data.get_candles(opportunity.symbol, 60, 200),
             ai_direction=hypothesis.direction,
         )
+        if (
+            not any(p.side == "BUY" for p in proposals)
+            and effective_mode == "PAPER"
+            and hypothesis.direction == "LONG"
+            and hypothesis.confidence >= 0.5
+        ):
+            # PAPER-only exploration: collect real execution statistics for the
+            # learning loop even when classical strategies are all HOLD.
+            proposals = [TradeProposal(
+                symbol=opportunity.symbol, side="BUY",
+                strength=min(float(opportunity.analysis.score), 0.6),
+                strategies=("quant_exploration",),
+                reasons=(f"paper exploration: quant score {opportunity.analysis.score:+.3f}",),
+                consensus=float(opportunity.analysis.score),
+            )]
+            result["exploratory"] = result.get("exploratory", 0) + 1
+        proposals.sort(key=lambda p: p.consensus, reverse=True)
         result["proposals"] += len(proposals)
         if not proposals:
             return
-        proposal = proposals[0]
+        matching = [p for p in proposals if p.side == hypothesis.direction]
+        proposal = matching[0] if matching else proposals[0]
         if hypothesis.direction != "WAIT" and proposal.side != hypothesis.direction:
             logger.info("AI hypothesis disagrees with strategy consensus; skipping",
                         extra={"symbol": opportunity.symbol})
@@ -269,6 +340,7 @@ class ProfitRaApplication:
                 "score": opportunity.analysis.score,
                 "spread_pct": opportunity.ticker.spread_pct,
                 "ai_direction": hypothesis.direction,
+                "exploratory": proposal.strategies == ("quant_exploration",),
             },
         )
         execution = await self.execution.submit(

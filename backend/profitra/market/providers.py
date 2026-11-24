@@ -163,10 +163,11 @@ class KrakenPublicProvider:
             last = safe_float(data["c"][0])
             bid = safe_float(data["b"][0])
             ask = safe_float(data["a"][0])
-            close_prev = safe_float(data["c"][1]) or last
+            # Kraken: 'o' = [today open, last-24h open]; 'c' = [last price, lot volume].
+            close_prev = safe_float(data["o"][1]) or last
             tickers.append(Ticker(
                 symbol=symbol, last=last, bid=bid, ask=ask,
-                volume_24h=safe_float(data.get("v", [0])[0]),
+                volume_24h=safe_float(data.get("v", [0, 0])[1]),
                 change_pct=(last - close_prev) / close_prev * 100 if close_prev else 0.0,
                 ts=datetime.now(UTC), source=self.name,
             ))
@@ -178,10 +179,10 @@ class KrakenPublicProvider:
         last = safe_float(data["c"][0])
         bid = safe_float(data["b"][0])
         ask = safe_float(data["a"][0])
-        close_prev = safe_float(data["c"][1]) or last
+        close_prev = safe_float(data["o"][1]) or last
         return Ticker(
             symbol=symbol, last=last, bid=bid, ask=ask,
-            volume_24h=safe_float(data.get("v", [0])[0]),
+            volume_24h=safe_float(data.get("v", [0, 0])[1]),
             change_pct=(last - close_prev) / close_prev * 100 if close_prev else 0.0,
             ts=datetime.now(UTC), source=self.name,
         )

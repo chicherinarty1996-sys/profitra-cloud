@@ -39,7 +39,7 @@ export const post = <T>(path: string, body: unknown = {}) =>
   api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
 export const endpoints = {
-  status: () => api<{ system: import('../types').SystemStatus; portfolio: import('../types').Portfolio; scanner: { active_source: string; last_results: import('../types').Opportunity[] }; ai: Record<string, unknown>; last_cycle: Record<string, unknown> }>('/system/status'),
+  status: () => api<{ system: import('../types').SystemStatus; portfolio: import('../types').Portfolio; scanner: { active_source: string; last_results: import('../types').Opportunity[] }; ai: Record<string, unknown>; learning: import('../types').LearningReport | { status: string; mode: string }; last_cycle: Record<string, unknown> }>('/system/status'),
   health: () => api<import('../types').Health>('/system/health'),
   portfolio: () => api<import('../types').Portfolio>('/portfolio'),
   history: () => api<{ ts: string; equity: number; drawdown_pct: number }[]>('/portfolio/history'),
@@ -56,5 +56,6 @@ export const endpoints = {
   riskEvents: () => api<{ ts: string; decision: string; reason: string }[]>('/risk/events'),
   orders: () => api<{ id: string; symbol: string; side: string; amount: number; status: string; avg_fill_price: number; fees: number }[]>('/trading/orders'),
   config: () => api<import('../types').Config>('/system/config'),
+  learning: () => api<import('../types').LearningReport>('/learning/lessons'),
   events: () => api<{ ts: string; level: string; event: string; message: string }[]>('/system/events'),
 }

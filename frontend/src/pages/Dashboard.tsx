@@ -22,6 +22,12 @@ export default function Dashboard() {
   return (
     <div className="space-y-4">
       <ErrorBox error={error} onRetry={reload} />
+      <div className="rounded-lg border border-accent/30 bg-accent/5 p-3 text-xs text-slate-300">
+        🧪 <span className="font-semibold text-accent">PAPER / SIMULATION</span> — виртуальный капитал,
+        настоящие рыночные цены и реалистичные издержки. Уроки самообучения:{' '}
+        <span className="font-mono">{s?.learning?.status === 'ACTIVE' ? 'есть' : 'накапливаются'}</span>.
+        Реальная торговля заблокирована.
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-100">Portfolio overview</h1>

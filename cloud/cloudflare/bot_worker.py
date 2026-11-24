@@ -14,8 +14,6 @@ from workers import Response, WorkerEntrypoint, fetch
 
 from formatting import handle_command
 
-PENDING_TTL_SECONDS = 900
-
 
 def _allowed(user_id: object, raw_list: str) -> bool:
     try:
@@ -26,13 +24,20 @@ def _allowed(user_id: object, raw_list: str) -> bool:
     return uid in allowed
 
 
-async def _send(token: str, chat_id: object, text: str) -> None:
+async def _post(token: str, method: str, body: dict) -> None:
     await fetch(
-        f"https://api.telegram.org/bot{token}/sendMessage",
+        f"https://api.telegram.org/bot{token}/{method}",
         method="POST",
         headers={"content-type": "application/json"},
-        body=json.dumps({"chat_id": chat_id, "text": text[:3500]}),
+        body=json.dumps(body),
     )
+
+
+async def _send(token: str, chat_id: object, text: str, keyboard: dict | None = None) -> None:
+    body: dict = {"chat_id": chat_id, "text": text[:3500], "parse_mode": "HTML"}
+    if keyboard:
+        body["reply_markup"] = keyboard
+    await _post(token, "sendMessage", body)
 
 
 class Default(WorkerEntrypoint):
@@ -62,20 +67,46 @@ class Default(WorkerEntrypoint):
         except Exception:
             return Response("Bad request", status=400)
 
+        token = getattr(self.env, "TELEGRAM_BOT_TOKEN", "")
+        state = await self._state()
+        allowed_raw = getattr(self.env, "ALLOWED_USER_IDS", "")
+
+        callback = update.get("callback_query") or {}
+        if callback:
+            user_id = (callback.get("from") or {}).get("id")
+            chat_id = ((callback.get("message") or {}).get("chat") or {}).get("id")
+            await _post(token, "answerCallbackQuery", {
+                "callback_query_id": callback.get("id", ""),
+            })
+            if chat_id is None:
+                return Response.json({"ok": True})
+            data = str(callback.get("data") or "")
+            command = "/" + data.split(":", 1)[1] if data.startswith("menu:") else "/help"
+            reply, queued, keyboard = handle_command(
+                command, state, allowed=_allowed(user_id, allowed_raw)
+            )
+            await self._queue(queued)
+            await _send(token, chat_id, reply, keyboard)
+            return Response.json({"ok": True})
+
         message = update.get("message") or {}
         text = str(message.get("text") or "")
-        user = message.get("from") or {}
-        user_id = user.get("id")
-        allowed = _allowed(user_id, getattr(self.env, "ALLOWED_USER_IDS", ""))
-        reply, command = handle_command(text, await self._state(), allowed=allowed)
-
-        if command:
-            await self.env.DB.prepare(
-                "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
-            ).bind(command, "", datetime.now(timezone.utc).isoformat()).run()
-        if message.get("chat", {}).get("id") is not None:
-            await _send(getattr(self.env, "TELEGRAM_BOT_TOKEN", ""), message["chat"]["id"], reply)
+        user_id = (message.get("from") or {}).get("id")
+        chat_id = (message.get("chat") or {}).get("id")
+        reply, queued, keyboard = handle_command(
+            text, state, allowed=_allowed(user_id, allowed_raw)
+        )
+        await self._queue(queued)
+        if chat_id is not None:
+            await _send(token, chat_id, reply, keyboard)
         return Response.json({"ok": True})
+
+    async def _queue(self, command: str | None) -> None:
+        if not command:
+            return
+        await self.env.DB.prepare(
+            "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
+        ).bind(command, "", datetime.now(timezone.utc).isoformat()).run()
 
     async def _api(self, request, key: str):
         expected = getattr(self.env, "READ_TOKEN", "")

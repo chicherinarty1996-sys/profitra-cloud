@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from profitra.config import TradingMode, get_settings
 from profitra.core.events import EventBus
 from profitra.db.base import session_scope
-from profitra.db.repositories import EventRepository
+from profitra.db.repositories import EventRepository, SettingsRepository
 from profitra.market.providers import Candle
 from profitra.strategies.base import TradeProposal
 from profitra.strategies.registry import StrategyRegistry
@@ -31,6 +32,11 @@ class StrategyEngine:
         if not candles:
             return []
         states = await self.registry.states()
+        learned_weights: dict[str, float] = {}
+        if get_settings().trading_mode == TradingMode.PAPER:
+            async with session_scope() as session:
+                params = await SettingsRepository(session).get("paper_learning_params_v1", {})
+            learned_weights = dict((params or {}).get("strategy_weights", {}))
         votes: dict[str, float] = defaultdict(float)
         supporters: dict[str, list[str]] = defaultdict(list)
         reasons: dict[str, list[str]] = defaultdict(list)
@@ -41,6 +47,7 @@ class StrategyEngine:
             if not state.get("is_active", True):
                 continue
             weight = STATUS_WEIGHT.get(state.get("status", "RESEARCH"), 0.25)
+            weight *= float(learned_weights.get(strategy.id, 1.0))
             if weight <= 0:
                 continue
             total_weight += weight

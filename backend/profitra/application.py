@@ -25,6 +25,7 @@ from profitra.exchanges.kraken import KrakenPrivateAdapter
 from profitra.execution.engine import ExecutionEngine
 from profitra.execution.models import OrderIntent
 from profitra.execution.paper import PaperTradingSimulator
+from profitra.learning.learner import PerformanceLearner
 from profitra.market.analyst import MarketAnalyst
 from profitra.market.providers import MarketDataAggregator
 from profitra.market.scanner import MarketScanner, Opportunity
@@ -53,6 +54,7 @@ class ProfitRaApplication:
         self.strategies = StrategyEngine(self.registry, self.bus)
         self.backtester = Backtester(BacktestConfig(initial_capital=self.settings.initial_capital))
         self.auditor = PerformanceAuditor(self.bus)
+        self.learner = PerformanceLearner(self.settings, self.bus)
         self.portfolio = PortfolioManager(self.settings, self.bus)
         self.risk = RiskManager(self.settings, self.lifecycle, self.bus)
         self.paper = PaperTradingSimulator(settings=self.settings)
@@ -146,6 +148,11 @@ class ProfitRaApplication:
                     except Exception as exc:  # noqa: BLE001 - isolate per-symbol failures
                         result["errors"].append({"message": str(exc)[:200]})
                 await self.portfolio.snapshot(prices)
+                learning = await self.learner.run()
+                result["learning"] = {
+                    "status": learning.status,
+                    "lessons": len(learning.lessons),
+                }
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append({"message": str(exc)[:200]})
                 await self.bus.emit(EventType.CRITICAL_ERROR, error=str(exc)[:200])
@@ -164,6 +171,10 @@ class ProfitRaApplication:
                 "last_results": [o.as_dict() for o in self.scanner.last_results],
             },
             "ai": self.ai.stats(),
+            "learning": {
+                "status": (await self.learner.current()).status,
+                "mode": self.settings.trading_mode.value,
+            },
             "news_items": len(self.news.last_items),
             "last_cycle": self._last_cycle,
             "running": self._running,
@@ -217,6 +228,18 @@ class ProfitRaApplication:
             "timestamp": datetime.now(UTC).isoformat(),
         }
         hypothesis = await self.ai.form_hypothesis(context)
+        learned = await self.learner.current()
+        params = learned.params or {}
+        min_confidence = float(params.get("min_confidence", 0.30))
+        max_spread = float(params.get("max_spread_pct", 1.0))
+        if hypothesis.confidence < min_confidence:
+            logger.info("skipped by learned confidence rule", extra={
+                "symbol": opportunity.symbol, "confidence": hypothesis.confidence,
+            })
+            return
+        if opportunity.ticker.spread_pct > max_spread:
+            logger.info("skipped by learned spread rule", extra={"symbol": opportunity.symbol})
+            return
         proposals = await self.strategies.propose(
             opportunity.symbol, await self.data.get_candles(opportunity.symbol, 60, 200),
             ai_direction=hypothesis.direction,
@@ -236,7 +259,13 @@ class ProfitRaApplication:
             symbol=opportunity.symbol, side=proposal.side, amount=amount,
             reference_price=opportunity.ticker.last, mode=self.settings.trading_mode.value,
             strategy_id=",".join(proposal.strategies), rationale=" | ".join(proposal.reasons),
-            meta={"atr_pct": opportunity.analysis.indicators.get("atr_pct", 2.0)},
+            meta={
+                "atr_pct": opportunity.analysis.indicators.get("atr_pct", 2.0),
+                "confidence": hypothesis.confidence,
+                "score": opportunity.analysis.score,
+                "spread_pct": opportunity.ticker.spread_pct,
+                "ai_direction": hypothesis.direction,
+            },
         )
         execution = await self.execution.submit(
             intent, opportunity.ticker,

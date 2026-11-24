@@ -299,6 +299,20 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
             "decision": r.decision, "reason": r.reason, "details": r.details,
         } for r in rows]
 
+    # ---------------------------------------------------------------- learning
+    @router.get("/learning/lessons", dependencies=protected)
+    async def learning_lessons() -> dict[str, Any]:
+        return (await application.learner.current()).as_dict()
+
+    @router.get("/learning/status", dependencies=protected)
+    async def learning_status() -> dict[str, Any]:
+        report = await application.learner.current()
+        return {
+            "status": report.status, "mode": report.mode,
+            "lessons": len(report.lessons), "params": report.params,
+            "live_applies": False,
+        }
+
     # ----------------------------------------------------------------- trading
     @router.get("/trading/orders", dependencies=protected)
     async def orders() -> list[dict[str, Any]]:

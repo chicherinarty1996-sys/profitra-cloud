@@ -306,6 +306,20 @@ class AuditLog(Base):
     outcome: Mapped[str] = mapped_column(String(16), default="OK", nullable=False)
 
 
+class LearningLesson(Base):
+    """Evidence-based lessons from closed PAPER trades. Never changes risk limits."""
+
+    __tablename__ = "learning_lessons"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category: Mapped[str] = mapped_column(String(48), nullable=False)
+    subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    rule: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="ACTIVE", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("category", "subject", name="uq_lesson"),)
+
+
 class Setting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(String(96), primary_key=True)

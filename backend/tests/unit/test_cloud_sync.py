@@ -78,11 +78,18 @@ def test_bot_formatting_respects_owner_allow_list():
         "markets/prices": {"XBT/USD": 50000},
         "market/opportunities": [],
     }
-    denied, cmd = formatting.handle_command("/stop", payload, allowed=False)
-    assert "запрещён" in denied.lower() and cmd is None
+    denied, cmd, _ = formatting.handle_command("/stop", payload, allowed=False)
+    assert "владельца" in denied.lower() and cmd is None
 
-    answer, cmd = formatting.handle_command("/stop", payload, allowed=True)
+    answer, cmd, _ = formatting.handle_command("/stop", payload, allowed=True)
     assert "Аварийная остановка" in answer and cmd == "stop"
 
-    answer, cmd = formatting.handle_command("/status", payload, allowed=True)
+    answer, cmd, keyboard = formatting.handle_command("/status", payload, allowed=True)
     assert "RUNNING" in answer and "1 000.00" in answer.replace(",", "") and cmd is None
+    assert keyboard and keyboard["inline_keyboard"]
+
+    answer, _, _ = formatting.handle_command("/mode", payload, allowed=True)
+    assert "виртуальные деньги" in answer.lower()
+
+    answer, _, _ = formatting.handle_command("/learning", payload, allowed=True)
+    assert "только paper" in answer.lower()

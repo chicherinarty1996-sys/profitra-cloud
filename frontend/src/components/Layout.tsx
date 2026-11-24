@@ -8,6 +8,7 @@ const NAV = [
   { id: 'ai', label: 'AI Activity', icon: '✦' },
   { id: 'strategies', label: 'Strategy Lab', icon: '⚗' },
   { id: 'risk', label: 'Risk Management', icon: '⛨' },
+  { id: 'learning', label: 'Self-Learning', icon: '✧' },
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ]
 
@@ -83,7 +84,9 @@ export function Layout({ page, onNavigate, children, status }: {
                 <button className="btn" onClick={save}>Save</button>
               </div>
             )}
-            <span className="badge bg-accent/10 text-accent">PAPER MODE</span>
+            <span className="badge bg-accent/10 text-accent" title="Виртуальные деньги, реальные рыночные цены">
+              PAPER · SIMULATION
+            </span>
           </div>
         </header>
         <main className="space-y-4 p-4 lg:p-6">{children}</main>

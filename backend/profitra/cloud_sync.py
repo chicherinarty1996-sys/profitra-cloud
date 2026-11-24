@@ -164,6 +164,7 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
         strategy_id="portfolio", metrics=compute_metrics(equity, trades),
         paper_days=_paper_days(status),
     )
+    learning = await app.learner.current()
 
     return {
         "meta": {
@@ -251,6 +252,12 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
             "relevance": r.relevance, "verified": r.verified,
             "injection_detected": bool((r.raw or {}).get("injection_detected")),
         } for r in news],
+        "learning/status": {
+            "status": learning.status, "mode": learning.mode,
+            "lessons": len(learning.lessons), "params": learning.params,
+            "live_applies": False,
+        },
+        "learning/lessons": learning.lessons,
         "audit_logs": [{
             "ts": r.ts.isoformat(), "actor": r.actor,
             "action": r.action, "target": r.target, "outcome": r.outcome,

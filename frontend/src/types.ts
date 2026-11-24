@@ -57,6 +57,18 @@ export type Health = {
   components: { name: string; healthy: boolean; detail: string; critical: boolean }[]
 }
 
+export type LearningLesson = {
+  id: number; category: string; subject: string; rule: string
+  evidence: { sample: number; win_rate: number; avg_pnl: number; verified_at: string }
+  status: string
+}
+
+export type LearningReport = {
+  mode: string; trades_analysed: number; status: string; live_applies: boolean
+  lessons: LearningLesson[]
+  params: { min_confidence: number; strategy_weights: Record<string, number>; lessons_count: number }
+}
+
 export type Config = {
   environment: string; trading_mode: string; live_trading_enabled: boolean
   llm_provider: string; llm_model: string; news_enabled: boolean

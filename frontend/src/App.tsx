@@ -6,6 +6,7 @@ import Trading from './pages/Trading'
 import AIActivity from './pages/AIActivity'
 import Strategies from './pages/Strategies'
 import Risk from './pages/Risk'
+import Learning from './pages/Learning'
 import Settings from './pages/Settings'
 import { endpoints } from './services/api'
 import { usePolling } from './components/ui'
@@ -17,6 +18,7 @@ const PAGES: Record<string, () => JSX.Element> = {
   ai: AIActivity,
   strategies: Strategies,
   risk: Risk,
+  learning: Learning,
   settings: Settings,
 }
 

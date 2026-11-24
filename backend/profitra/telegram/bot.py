@@ -32,6 +32,8 @@ COMMANDS = [
     BotCommand(command="trades", description="История сделок"),
     BotCommand(command="risk", description="Риск-менеджер"),
     BotCommand(command="activity", description="Активность ИИ"),
+    BotCommand(command="learning", description="Самообучение"),
+    BotCommand(command="mode", description="Режим симуляции"),
     BotCommand(command="pause", description="Пауза"),
     BotCommand(command="resume", description="Возобновить"),
     BotCommand(command="stop", description="Аварийная остановка"),
@@ -230,6 +232,32 @@ class ProfitraBot:
             ]
             await message.answer("\n".join(lines))
 
+        @self.dp.message(Command("mode"))
+        async def cmd_mode(message: Message) -> None:
+            if not self._guard(message, "mode"):
+                return
+            await message.answer(
+                "🧪 PAPER / SIMULATION — виртуальные деньги, реальные рыночные цены.\n"
+                "Комиссия, спред, проскальзывание и частичное исполнение учитываются.\n"
+                "Самообучение работает только в PAPER и не включает реальную торговлю."
+            )
+
+        @self.dp.message(Command("learning"))
+        async def cmd_learning(message: Message) -> None:
+            if not self._guard(message, "learning"):
+                return
+            report = await self.app.learner.current()
+            lines = [
+                "🤖 Самообучение (только PAPER)",
+                f"Статус: {report.status}",
+                f"Уроков: {len(report.lessons)}",
+                f"Минимальная уверенность: {report.params.get('min_confidence', 0.3)}",
+                "LIVE не применяется, лимиты риска не меняются.",
+            ]
+            for lesson in report.lessons[:5]:
+                lines.append(f"• {lesson['category']}: {lesson['subject']}")
+            await message.answer("\n".join(lines))
+
         @self.dp.message(Command("pause"))
         async def cmd_pause(message: Message) -> None:
             if not self._owner(message, "pause"):
@@ -263,7 +291,7 @@ class ProfitraBot:
                 return
             await message.answer(
                 "Команды: /status /balance /portfolio /markets /scanner /strategies "
-                "/performance /trades /risk /activity /pause /resume /stop /help\n\n"
+                "/performance /trades /risk /activity /learning /mode /pause /resume /stop /help\n\n"
                 "Система не обещает прибыль. При отсутствии безопасных возможностей она ожидает."
             )
 

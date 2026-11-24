@@ -145,7 +145,11 @@ class PortfolioManager:
                 id=position_id, mode=intent.mode, instrument=intent.symbol, side="BUY",
                 amount=fill.amount, entry_price=fill.price, entry_fee=fill.fee,
                 pnl=0.0, pnl_pct=0.0, opened_at=fill.ts,
-                entry_reason={"strategy_id": intent.strategy_id, "rationale": intent.rationale},
+                entry_reason={
+                    "strategy_id": intent.strategy_id,
+                    "rationale": intent.rationale,
+                    **intent.meta,
+                },
             )
             session.add(trade)
             await EventRepository(session).ai_activity(

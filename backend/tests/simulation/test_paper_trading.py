@@ -74,7 +74,12 @@ async def test_execution_submit_open_position_and_duplicate(bus, isolated_databa
 
 
 async def test_close_realizes_pnl_with_fees(bus, isolated_database):
-    lifecycle, portfolio, engine = build_engine(bus, isolated_database)
+    from profitra.execution.paper import PaperConfig
+
+    lifecycle, portfolio, engine = build_engine(
+        bus, isolated_database,
+        paper_config=PaperConfig(partial_fill_probability=0.0, cancel_probability=0.0),
+    )
     await lifecycle.start()
     result = await engine.submit(intent(stop_price=90), make_ticker(price=100.0))
     assert result.fill is not None

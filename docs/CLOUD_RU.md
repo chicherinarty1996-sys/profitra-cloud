@@ -103,3 +103,15 @@ npm run build
   Для LIVE эта архитектура непригодна — она остаётся заблокированной.
 - Никаких расходов и автоматических списаний нет. Все сервисы остаются в
   бесплатных тарифах; платные функции не включаются.
+
+## Развёрнутый экземпляр
+
+- Репозиторий: `https://github.com/chicherinarty1996-sys/profitra-cloud` (приватный)
+- Web UI: `https://profitra-ui.chicherinarty1996.workers.dev`
+- Bot/read API Worker: `https://profitra-bot.chicherinarty1996.workers.dev`
+- GitHub Actions: workflow `PROFITRA cloud cycle` (раз в 30 минут, есть ручной запуск)
+- База: Neon Free `profitra`; D1 `profitra-state`
+
+Токен в браузере сохраняется в localStorage страницы UI — вводить его вручную
+не требуется, если открывать UI в том же Chrome.
+

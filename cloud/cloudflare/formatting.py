@@ -80,8 +80,8 @@ def handle_command(
             "• реальные котировки и сканер возможностей\n"
             "• стратегии, риск и журнал сделок\n"
             "• самообучение на PAPER-сделках\n\n"
-            "Команды: /status /balance /portfolio /markets /scanner /strategies "
-            "/learning /risk /trades /pause /resume /stop\n"
+            "Команды: /mode /status /balance /portfolio /markets /scanner /strategies "
+            "/learning /risk /trades /pause /resume /stop /help\n"
             "Реальные сделки заблокированы.",
             None,
             main_keyboard(),

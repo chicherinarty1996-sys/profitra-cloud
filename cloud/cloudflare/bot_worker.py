@@ -83,7 +83,8 @@ class Default(WorkerEntrypoint):
             data = str(callback.get("data") or "")
             queued = None
             if data.startswith("menu:"):
-                command = "/" + data.split(":", 1)[1]
+                raw = data.split(":", 1)[1]
+                command = raw if raw.startswith("/") else "/" + raw
                 reply, queued, keyboard = handle_command(
                     command, state, allowed=_allowed(user_id, allowed_raw)
                 )

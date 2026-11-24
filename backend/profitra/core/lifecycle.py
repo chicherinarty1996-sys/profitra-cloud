@@ -14,7 +14,7 @@ from profitra.core.events import EventBus, EventType
 from profitra.core.logging import get_logger
 from profitra.core.utils import ensure_aware, utcnow
 from profitra.db.base import session_scope
-from profitra.db.repositories import EventRepository, StateRepository
+from profitra.db.repositories import EventRepository, SettingsRepository, StateRepository
 
 logger = get_logger(__name__)
 
@@ -204,10 +204,65 @@ class LifecycleManager:
             )
         return await self.live_eligibility()
 
-    def snapshot(self, eligibility: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def effective_mode(self) -> str:
+        """Runtime mode chosen by the owner button; PAPER unless explicitly switched."""
+        async with session_scope() as session:
+            value = await SettingsRepository(session).get("runtime_trading_mode")
+        return str(value) if value in ("PAPER", "LIVE") else self.settings.trading_mode.value
+
+    async def request_mode(self, requested: str, *, user_id: int, api_owner: bool = False) -> dict[str, Any]:
+        """Owner-gated mode switch. LIVE requires ALL independent gates to be open."""
+        allowed = self.settings.allowed_telegram_user_ids
+        if not api_owner and allowed and user_id not in allowed:
+            raise TradingHaltedError("user is not in the owner allow-list")
+        mode = requested.upper()
+        if mode not in ("PAPER", "LIVE"):
+            raise ValueError("mode must be PAPER or LIVE")
+        if mode == "LIVE":
+            eligibility = await self.live_eligibility()
+            if not eligibility["eligible"]:
+                raise LiveTradingNotAllowedError(
+                    "LIVE mode switch blocked; required gates are closed",
+                    details=eligibility,
+                )
+        async with session_scope() as session:
+            await SettingsRepository(session).set("runtime_trading_mode", mode)
+            await EventRepository(session).audit(
+                actor=f"telegram:{user_id}", action="TRADING_MODE_CHANGE",
+                target="runtime_trading_mode", after={"mode": mode},
+            )
+        await self.bus.emit(EventType.SYSTEM_RESUMED if mode == "PAPER" else EventType.LIMIT_REACHED,
+                            mode=mode, user_id=user_id)
+        return {"mode": mode, "eligibility": await self.live_eligibility()}
+
+    async def live_learning_enabled(self) -> bool:
+        async with session_scope() as session:
+            value = await SettingsRepository(session).get("live_learning_promotion", False)
+        return bool(value)
+
+    async def promote_learning(self, *, user_id: int, api_owner: bool = False) -> dict[str, Any]:
+        """Owner-only: allow PAPER-derived lessons to influence LIVE decision weights."""
+        allowed = self.settings.allowed_telegram_user_ids
+        if not api_owner and allowed and user_id not in allowed:
+            raise TradingHaltedError("user is not in the owner allow-list")
+        eligibility = await self.live_eligibility()
+        if not eligibility["eligible"]:
+            raise LiveTradingNotAllowedError(
+                "learning cannot be promoted to LIVE while LIVE gates are closed",
+                details=eligibility,
+            )
+        async with session_scope() as session:
+            await SettingsRepository(session).set("live_learning_promotion", True)
+            await EventRepository(session).audit(
+                actor=f"telegram:{user_id}", action="LEARNING_PROMOTED_TO_LIVE",
+                target="live_learning_promotion", after={"enabled": True},
+            )
+        return {"live_learning_promotion": True}
+
+    async def snapshot(self, eligibility: dict[str, Any] | None = None) -> dict[str, Any]:
         return {
             "status": self.status.value,
-            "trading_mode": self.settings.trading_mode.value,
+            "trading_mode": await self.effective_mode(),
             "can_trade": self.can_trade,
             "components": [asdict(r) for r in self.last_health],
             "live_eligibility": eligibility,

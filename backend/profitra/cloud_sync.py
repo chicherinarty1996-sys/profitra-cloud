@@ -111,6 +111,20 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
                 await app.scanner.scan(force=True)
             elif command == "cycle":
                 await app.cycle()
+            elif command in ("mode_paper", "mode_live"):
+                try:
+                    owner_id = int(args) if args.strip().isdigit() else 0
+                except ValueError:
+                    owner_id = 0
+                await app.lifecycle.request_mode(
+                    "LIVE" if command == "mode_live" else "PAPER", user_id=owner_id
+                )
+            elif command == "learning_promote":
+                try:
+                    owner_id = int(args) if args.strip().isdigit() else 0
+                except ValueError:
+                    owner_id = 0
+                await app.lifecycle.promote_learning(user_id=owner_id)
             else:
                 result = "UNKNOWN_COMMAND"
         except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
@@ -174,6 +188,11 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
             "audit": audit,
         },
         "system/status": status,
+        "system/mode": {
+            "mode": await app.lifecycle.effective_mode(),
+            "eligibility": eligibility,
+            "live_learning_promotion": await app.lifecycle.live_learning_enabled(),
+        },
         "system/health": health,
         "system/config": app.settings.public_dict(),
         "system/events": [_event(r.ts, r.level, r.event, r.message) for r in system_events],

@@ -33,9 +33,13 @@ class StrategyEngine:
             return []
         states = await self.registry.states()
         learned_weights: dict[str, float] = {}
-        if get_settings().trading_mode == TradingMode.PAPER:
-            async with session_scope() as session:
-                params = await SettingsRepository(session).get("paper_learning_params_v1", {})
+        settings = get_settings()
+        async with session_scope() as session:
+            params = await SettingsRepository(session).get("paper_learning_params_v1", {})
+            effective_mode = await SettingsRepository(session).get("runtime_trading_mode")
+            promoted = await SettingsRepository(session).get("live_learning_promotion", False)
+        paper_mode = (effective_mode or settings.trading_mode.value) == TradingMode.PAPER
+        if paper_mode or (promoted and settings.live_trading_enabled):
             learned_weights = dict((params or {}).get("strategy_weights", {}))
         votes: dict[str, float] = defaultdict(float)
         supporters: dict[str, list[str]] = defaultdict(list)

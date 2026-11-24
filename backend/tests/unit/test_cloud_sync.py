@@ -91,5 +91,8 @@ def test_bot_formatting_respects_owner_allow_list():
     answer, _, _ = formatting.handle_command("/mode", payload, allowed=True)
     assert "виртуальные деньги" in answer.lower()
 
-    answer, _, _ = formatting.handle_command("/learning", payload, allowed=True)
-    assert "только paper" in answer.lower()
+    payload["system/mode"] = {"mode": "PAPER", "eligibility": {"eligible": False, "paper_days_completed": 1},
+                              "live_learning_promotion": False}
+    answer, _, kb = formatting.handle_command("/learning", payload, allowed=True)
+    assert "из paper" in answer.lower()
+    assert kb and kb["inline_keyboard"][0][0]["callback_data"] == "mode:paper"

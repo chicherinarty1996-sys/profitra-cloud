@@ -100,6 +100,23 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
         )
         return {"status": application.lifecycle.status.value}
 
+    @router.get("/system/mode", dependencies=protected)
+    async def current_mode() -> dict[str, Any]:
+        return {
+            "mode": await application.lifecycle.effective_mode(),
+            "eligibility": await application.lifecycle.live_eligibility(),
+            "live_learning_promotion": await application.lifecycle.live_learning_enabled(),
+        }
+
+    @router.post("/system/mode", dependencies=protected)
+    async def switch_mode(body: ControlRequest) -> dict[str, Any]:
+        if body.reason.strip().upper() not in ("PAPER", "LIVE"):
+            raise HTTPException(400, "reason must be PAPER or LIVE")
+        try:
+            return await application.lifecycle.request_mode(body.reason.strip(), user_id=0, api_owner=True)
+        except ProfitRaError as exc:
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
+
     @router.post("/system/cycle", dependencies=protected)
     async def run_cycle() -> dict[str, Any]:
         return await application.cycle()
@@ -278,7 +295,7 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
     async def risk_status() -> dict[str, Any]:
         state = await p.state(await p.latest_prices())
         return {
-            "lifecycle": application.lifecycle.snapshot(),
+            "lifecycle": await application.lifecycle.snapshot(),
             "can_trade": application.lifecycle.can_trade,
             "equity": state.total_equity, "drawdown_pct": state.drawdown_pct,
             "eligibility": await application.lifecycle.live_eligibility(),
@@ -303,6 +320,15 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
     @router.get("/learning/lessons", dependencies=protected)
     async def learning_lessons() -> dict[str, Any]:
         return (await application.learner.current()).as_dict()
+
+    @router.post("/learning/promote", dependencies=protected)
+    async def promote_learning(body: ControlRequest) -> dict[str, Any]:
+        if body.reason.strip().upper() != "I ACCEPT LIVE RISK":
+            raise HTTPException(400, "confirmation phrase does not match")
+        try:
+            return await application.lifecycle.promote_learning(user_id=0, api_owner=True)
+        except ProfitRaError as exc:
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
 
     @router.get("/learning/status", dependencies=protected)
     async def learning_status() -> dict[str, Any]:

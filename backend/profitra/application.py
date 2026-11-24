@@ -164,7 +164,7 @@ class ProfitRaApplication:
         state = await self.portfolio.state(await self.portfolio.latest_prices())
         eligibility = await self.lifecycle.live_eligibility()
         return {
-            "system": self.lifecycle.snapshot(eligibility),
+            "system": await self.lifecycle.snapshot(eligibility),
             "portfolio": state.as_dict(),
             "scanner": {
                 "active_source": self.data.active_source,
@@ -229,7 +229,11 @@ class ProfitRaApplication:
         }
         hypothesis = await self.ai.form_hypothesis(context)
         learned = await self.learner.current()
-        params = learned.params or {}
+        effective_mode = await self.lifecycle.effective_mode()
+        apply_learning = effective_mode == "PAPER" or (
+            effective_mode == "LIVE" and await self.lifecycle.live_learning_enabled()
+        )
+        params = (learned.params or {}) if apply_learning else {}
         min_confidence = float(params.get("min_confidence", 0.30))
         max_spread = float(params.get("max_spread_pct", 1.0))
         if hypothesis.confidence < min_confidence:
@@ -257,7 +261,7 @@ class ProfitRaApplication:
                                      opportunity.ticker.last, instrument)
         intent = OrderIntent(
             symbol=opportunity.symbol, side=proposal.side, amount=amount,
-            reference_price=opportunity.ticker.last, mode=self.settings.trading_mode.value,
+            reference_price=opportunity.ticker.last, mode=await self.lifecycle.effective_mode(),
             strategy_id=",".join(proposal.strategies), rationale=" | ".join(proposal.reasons),
             meta={
                 "atr_pct": opportunity.analysis.indicators.get("atr_pct", 2.0),

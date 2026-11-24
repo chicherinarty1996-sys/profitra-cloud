@@ -11,6 +11,7 @@ from typing import Any
 MODE_LINE = "🧪 PAPER · виртуальные деньги · реальные рыночные цены"
 
 KEYBOARD = [
+    [("🔁 Режим", "/mode")],
     [("📊 Статус", "/status"), ("💰 Баланс", "/balance")],
     [("📈 Портфель", "/portfolio"), ("🌐 Рынки", "/markets")],
     [("🔎 Сканер", "/scanner"), ("⚗️ Стратегии", "/strategies")],
@@ -26,6 +27,18 @@ def main_keyboard() -> dict[str, Any]:
             for row in KEYBOARD
         ]
     }
+
+
+def mode_keyboard(mode: str, promoted: bool) -> dict[str, Any]:
+    rows = [
+        [
+            {"text": "🧪 Симуляция PAPER" + (" ✓" if mode == "PAPER" else ""), "callback_data": "mode:paper"},
+            {"text": "💵 Реальная торговля" + (" ✓" if mode == "LIVE" else ""), "callback_data": "mode:live"},
+        ],
+        [{"text": "🧠 Перенести уроки в LIVE" + (" ✓" if promoted else ""), "callback_data": "learning:promote"}],
+        [{"text": "« Меню", "callback_data": "menu:/help"}],
+    ]
+    return {"inline_keyboard": rows}
 
 
 def _fmt(value: Any, digits: int = 2) -> str:
@@ -50,11 +63,18 @@ def handle_command(
     cycle = (payload.get("meta") or {}).get("cycle") or {}
     opportunities = payload.get("markets/opportunities") or []
     learning = payload.get("learning/status") or {}
+    mode_info = payload.get("system/mode") or {}
+    current_mode = str(mode_info.get("mode") or "PAPER")
+    promoted = bool(mode_info.get("live_learning_promotion"))
+    eligibility = mode_info.get("eligibility") or {}
+    failed_gates = [k for k, v in eligibility.items() if k != "eligible" and not v]
 
     if command in ("/start", "/help"):
         return (
             "<b>PROFITRA</b>\n"
-            + MODE_LINE + "\n\n"
+            + (f"🧪 PAPER · виртуальные деньги · реальные цены" if current_mode == "PAPER"
+               else "💵 LIVE · реальная торговля")
+            + "\n\n"
             "Что доступно:\n"
             "• статус, баланс и портфель\n"
             "• реальные котировки и сканер возможностей\n"
@@ -69,16 +89,17 @@ def handle_command(
 
     if command == "/mode":
         return (
-            "<b>Режим симуляции</b>\n"
-            + MODE_LINE + "\n\n"
-            "Бот анализирует настоящий рынок, но открывает и закрывает сделки "
-            "виртуально. Учитываются комиссия, спред, проскальзывание и "
-            "частичное исполнение. Открытых позиций и PnL — реальных денег нет.\n\n"
-            "На этом режиме система учится на собственных ошибках и сохраняет "
-            "уроки. Перенос опыта в реальную торговлю требует отдельного "
-            "разрешения и 30 дней PAPER — бот не делает этого сам.",
+            "<b>Режим работы</b>\n\n"
+            f"Сейчас: <b>{current_mode}</b>\n"
+            f"Перенос уроков в LIVE: {'включён' if promoted else 'выключен'}\n\n"
+            "🧪 <b>PAPER</b> — виртуальные деньги на реальном рынке. Комиссия, "
+            "спред и проскальзывание учитываются.\n"
+            "💵 <b>LIVE</b> — реальные сделки. Доступен только после выполнения всех ворот.\n\n"
+            "Закрытые ворота: "
+            + (", ".join(failed_gates) if failed_gates and not eligibility.get("eligible") else "нет")
+            + "\nБез ключей биржи реальные ордера будут отклонены.",
             None,
-            None,
+            mode_keyboard(current_mode, promoted),
         )
 
     if command == "/status":
@@ -151,10 +172,11 @@ def handle_command(
         lessons = payload.get("learning/lessons") or []
         lines = [
             "<b>Самообучение</b>",
-            "Только PAPER. RISK-лимиты не меняются.",
+            "Уроки из PAPER. RISK-лимиты не меняются.",
             "",
             f"Статус: {learning.get('status', '—')}",
             f"Уроков: {learning.get('lessons', 0)}",
+            f"В LIVE применяются: {'ДА' if promoted else 'НЕТ'}",
         ]
         for item in lessons[:5]:
             ev = item.get("evidence") or {}
@@ -164,8 +186,11 @@ def handle_command(
             )
         if not lessons:
             lines.append("Пока нет устойчивых отрицательных паттернов — данных недостаточно.")
-        lines += ["", "Уроки влияют только на PAPER-решения. В LIVE не применяются."]
-        return "\n".join(lines), None, None
+        lines += [
+            "",
+            "Перенос в LIVE доступен только при открытых воротах и вашем подтверждении.",
+        ]
+        return "\n".join(lines), None, mode_keyboard(current_mode, promoted)
 
     if command == "/performance":
         metrics = payload.get("portfolio/performance") or {}

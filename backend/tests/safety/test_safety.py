@@ -73,6 +73,31 @@ async def test_live_requires_owner_approval_and_paper_period(bus, isolated_datab
     assert eligibility["eligible"] is False
 
 
+async def test_mode_button_cannot_enable_live_without_gates(bus, isolated_database):
+    lifecycle = LifecycleManager(isolated_database, bus)
+    await lifecycle.start()
+    assert await lifecycle.effective_mode() == "PAPER"
+
+    result = await lifecycle.request_mode("PAPER", user_id=12345)
+    assert result["mode"] == "PAPER"
+    assert await lifecycle.effective_mode() == "PAPER"
+
+    with pytest.raises(LiveTradingNotAllowedError):
+        await lifecycle.request_mode("LIVE", user_id=12345)
+    assert await lifecycle.effective_mode() == "PAPER"
+
+    with pytest.raises(TradingHaltedError):
+        await lifecycle.request_mode("PAPER", user_id=999)
+
+
+async def test_learning_promotion_requires_live_gates(bus, isolated_database):
+    lifecycle = LifecycleManager(isolated_database, bus)
+    await lifecycle.start()
+    with pytest.raises(LiveTradingNotAllowedError):
+        await lifecycle.promote_learning(user_id=12345)
+    assert await lifecycle.live_learning_enabled() is False
+
+
 async def test_execution_cannot_bypass_risk_manager(bus, isolated_database, monkeypatch):
     lifecycle = LifecycleManager(isolated_database, bus)
     await lifecycle.start()

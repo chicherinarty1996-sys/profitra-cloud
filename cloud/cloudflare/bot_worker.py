@@ -81,11 +81,39 @@ class Default(WorkerEntrypoint):
             if chat_id is None:
                 return Response.json({"ok": True})
             data = str(callback.get("data") or "")
-            command = "/" + data.split(":", 1)[1] if data.startswith("menu:") else "/help"
-            reply, queued, keyboard = handle_command(
-                command, state, allowed=_allowed(user_id, allowed_raw)
-            )
-            await self._queue(queued)
+            queued = None
+            if data.startswith("menu:"):
+                command = "/" + data.split(":", 1)[1]
+                reply, queued, keyboard = handle_command(
+                    command, state, allowed=_allowed(user_id, allowed_raw)
+                )
+            elif data in ("mode:paper", "mode:live"):
+                queued = "mode_paper" if data == "mode:paper" else "mode_live"
+                command = "/mode"
+                reply, _, keyboard = handle_command(
+                    command, state, allowed=_allowed(user_id, allowed_raw)
+                )
+                reply = (
+                    "Запрос на переключение в "
+                    + ("PAPER" if queued == "mode_paper" else "LIVE")
+                    + " принят. Применится в ближайшем цикле, только если пройдены все ворота.\n\n"
+                    + reply
+                )
+            elif data == "learning:promote":
+                queued = "learning_promote"
+                command = "/mode"
+                reply, _, keyboard = handle_command(
+                    command, state, allowed=_allowed(user_id, allowed_raw)
+                )
+                reply = (
+                    "Запрос на перенос уроков в LIVE принят. Будет применён только после "
+                    "открытия всех ворот и подтверждения владельца.\n\n" + reply
+                )
+            else:
+                reply, queued, keyboard = handle_command(
+                    "/help", state, allowed=_allowed(user_id, allowed_raw)
+                )
+            await self._queue(queued, user_id)
             await _send(token, chat_id, reply, keyboard)
             return Response.json({"ok": True})
 
@@ -96,17 +124,17 @@ class Default(WorkerEntrypoint):
         reply, queued, keyboard = handle_command(
             text, state, allowed=_allowed(user_id, allowed_raw)
         )
-        await self._queue(queued)
+        await self._queue(queued, user_id)
         if chat_id is not None:
             await _send(token, chat_id, reply, keyboard)
         return Response.json({"ok": True})
 
-    async def _queue(self, command: str | None) -> None:
+    async def _queue(self, command: str | None, user_id: object = "") -> None:
         if not command:
             return
         await self.env.DB.prepare(
             "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
-        ).bind(command, "", datetime.now(timezone.utc).isoformat()).run()
+        ).bind(command, str(user_id), datetime.now(timezone.utc).isoformat()).run()
 
     async def _api(self, request, key: str):
         expected = getattr(self.env, "READ_TOKEN", "")

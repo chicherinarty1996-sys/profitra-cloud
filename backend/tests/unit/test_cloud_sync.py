@@ -112,6 +112,15 @@ def test_bot_formatting_respects_owner_allow_list():
     assert "Never claim that you placed" in formatting.ASK_SYSTEM
     assert "api_key" not in prompt.lower()
 
+    import re
+
+    for command in ("/start", "/help", "/mode", "/status", "/balance", "/portfolio",
+                    "/markets", "/scanner", "/strategies", "/learning", "/performance",
+                    "/trades", "/risk", "/activity"):
+        text, _, _ = formatting.handle_command(command, payload, allowed=True)
+        bad = [m.group(0) for m in re.finditer(r"<(?!/?b>)[^>]+>", text)]
+        assert not bad, f"{command} contains invalid Telegram HTML: {bad}"
+
     scan_reply, scan_cmd, scan_kb = formatting.handle_command("/scanner", payload, allowed=True)
     assert scan_cmd == "scan"
     assert scan_kb is None or isinstance(scan_kb, dict)

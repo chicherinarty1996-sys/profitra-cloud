@@ -177,7 +177,7 @@ def handle_command(
             "• стратегии, риск и журнал сделок\n"
             "• самообучение на PAPER-сделках\n\n"
             "Команды: /mode /status /balance /portfolio /markets /scanner /strategies "
-            "/learning /risk /trades /ask <вопрос> /pause /resume /stop /help\n"
+            "/learning /risk /trades /ask «вопрос» /pause /resume /stop /help\n"
             "Реальные сделки заблокированы.",
             None,
             main_keyboard(),

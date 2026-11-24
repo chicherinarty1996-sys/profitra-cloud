@@ -75,6 +75,16 @@ class FakeProvider:
     async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
         return self.candles[-limit:]
 
+    async def list_instruments(self) -> list[dict[str, Any]]:
+        return [
+            {"symbol": "XBT/USD", "status": "online", "exchange": "fake"},
+            {"symbol": "ETH/USD", "status": "online", "exchange": "fake"},
+            {"symbol": "SOL/USD", "status": "online", "exchange": "fake"},
+        ]
+
+    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
+        return [make_ticker(s) for s in symbols]
+
     async def close(self) -> None:
         return None
 

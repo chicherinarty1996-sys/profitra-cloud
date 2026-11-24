@@ -6,6 +6,7 @@ mode explicitly so virtual PAPER results are never confused with real money.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 MODE_LINE = "🧪 PAPER · виртуальные деньги · реальные рыночные цены"
@@ -36,9 +37,46 @@ def mode_keyboard(mode: str, promoted: bool) -> dict[str, Any]:
             {"text": "💵 Реальная торговля" + (" ✓" if mode == "LIVE" else ""), "callback_data": "mode:live"},
         ],
         [{"text": "🧠 Перенести уроки в LIVE" + (" ✓" if promoted else ""), "callback_data": "learning:promote"}],
+        [{"text": "⏸ Пауза", "callback_data": "menu:/pause"},
+         {"text": "▶ Возобновить", "callback_data": "menu:/resume"}],
         [{"text": "« Меню", "callback_data": "menu:/help"}],
     ]
     return {"inline_keyboard": rows}
+
+
+def format_trade_event(event: dict[str, Any]) -> str:
+    """Human-readable trade report pushed proactively by the Worker cron."""
+    symbol = event.get("symbol", "—")
+    amount = float(event.get("amount") or 0)
+    price = float(event.get("price") or 0)
+    fee = float(event.get("fee") or 0)
+    if event.get("kind") == "BUY":
+        return (
+            "📈 <b>Покупка</b> · PAPER\n"
+            f"Инструмент: {symbol}\n"
+            f"Количество: {_fmt(amount, 6)}\n"
+            f"Цена: {_fmt(price, 4)}\n"
+            f"Комиссия: {_fmt(fee, 4)}"
+        )
+    pnl = float(event.get("pnl") or 0)
+    extra = event.get("payload") or {}
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except (ValueError, TypeError):
+            extra = {}
+    entry = float(extra.get("entry_price") or 0)
+    pnl_pct = float(extra.get("pnl_pct") or 0)
+    sign = "+" if pnl >= 0 else ""
+    return (
+        "📉 <b>Продажа</b> · PAPER\n"
+        f"Инструмент: {symbol}\n"
+        f"Количество: {_fmt(amount, 6)}\n"
+        f"Цена входа: {_fmt(entry, 4)}\n"
+        f"Цена выхода: {_fmt(price, 4)}\n"
+        f"Комиссия: {_fmt(fee, 4)}\n"
+        f"Результат: <b>{sign}{_fmt(pnl)}</b> ({sign}{_fmt(pnl_pct)}%)"
+    )
 
 
 def _fmt(value: Any, digits: int = 2) -> str:
@@ -210,7 +248,9 @@ def handle_command(
         lines = ["<b>Сделки</b>", MODE_LINE, ""]
         for t in trades[:8]:
             lines.append(
-                f"• {t.get('symbol')}: {_fmt(t.get('pnl'))} ({_fmt(t.get('pnl_pct'))}%)"
+                f"• {t.get('symbol')}: вход {_fmt(t.get('entry_price'), 4)} → "
+                f"выход {_fmt(t.get('exit_price'), 4)}, "
+                f"PnL {_fmt(t.get('pnl'))} ({_fmt(t.get('pnl_pct'))}%)"
             )
         if not trades:
             lines.append("Закрытых сделок пока нет.")

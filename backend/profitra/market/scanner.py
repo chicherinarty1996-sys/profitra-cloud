@@ -60,6 +60,21 @@ class MarketScanner:
     def last_results(self) -> list[Opportunity]:
         return list(self._last_results)
 
+    async def discover(self, limit: int | None = None, *, min_volume_24h: float = 50_000.0) -> list[Ticker]:
+        """Rank the liquid spot universe using one batch ticker call."""
+        instruments = await self.data.list_instruments()
+        candidates = [
+            str(item["symbol"]) for item in instruments
+            if str(item.get("status", "online")) == "online"
+            and "/" in str(item.get("symbol", ""))
+            and str(item["symbol"]).split("/")[1] in ("USD", "USDT", "EUR")
+            and ".d" not in str(item["symbol"])
+        ]
+        tickers = await self.data.get_tickers(candidates[:100])
+        liquid = [t for t in tickers if t.volume_24h >= min_volume_24h and t.ask > 0]
+        liquid.sort(key=lambda t: t.volume_24h, reverse=True)
+        return liquid[:limit or self.settings.market_universe_size]
+
     async def scan(
         self,
         symbols: list[str] | None = None,
@@ -75,13 +90,24 @@ class MarketScanner:
             if not force and time.monotonic() - self._last_scan < interval:
                 return list(self._last_results)
             start = time.monotonic()
-            symbols = symbols or list(self.settings.kraken_pair_list)
+            ticker_map: dict[str, Ticker] = {}
+            if symbols is None:
+                if self.settings.market_universe_auto:
+                    universe = await self.discover(self.settings.market_universe_size,
+                                                   min_volume_24h=min_volume_24h)
+                    ticker_map = {t.symbol: t for t in universe}
+                    symbols = list(ticker_map)[:self.settings.market_candidates_per_cycle]
+                else:
+                    symbols = list(self.settings.kraken_pair_list)
             opportunities: list[Opportunity] = []
             errors: list[str] = []
 
             for symbol in symbols:
                 try:
-                    opportunity = await self._scan_one(symbol, min_score, min_confidence, min_volume_24h)
+                    opportunity = await self._scan_one(
+                        symbol, min_score, min_confidence, min_volume_24h,
+                        ticker=ticker_map.get(symbol),
+                    )
                     if opportunity is not None:
                         opportunities.append(opportunity)
                 except Exception as exc:  # noqa: BLE001 - one bad symbol must not kill the scan
@@ -105,9 +131,10 @@ class MarketScanner:
             return list(self._last_results)
 
     async def _scan_one(
-        self, symbol: str, min_score: float, min_confidence: float, min_volume: float
+        self, symbol: str, min_score: float, min_confidence: float, min_volume: float,
+        *, ticker: Ticker | None = None,
     ) -> Opportunity | None:
-        ticker = await self.data.get_ticker(symbol)
+        ticker = ticker or await self.data.get_ticker(symbol)
         candles = await self.data.get_candles(symbol, interval_minutes=60, limit=200)
         if len(candles) < 20:
             raise DataError(f"insufficient history for {symbol}: {len(candles)} candles")

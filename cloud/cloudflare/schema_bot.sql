@@ -15,3 +15,19 @@ CREATE TABLE IF NOT EXISTS commands (
 );
 
 CREATE INDEX IF NOT EXISTS idx_commands_pending ON commands(status, id);
+
+CREATE TABLE IF NOT EXISTS trade_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  ts TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  amount REAL NOT NULL,
+  price REAL NOT NULL,
+  fee REAL NOT NULL,
+  pnl REAL,
+  payload TEXT,
+  notified INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_trade_events_notify ON trade_events(notified, id);

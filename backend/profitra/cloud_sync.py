@@ -34,6 +34,7 @@ from profitra.db.models import (
     PaperOrder,
     RiskEvent,
     SystemEvent,
+    Trade,
 )
 from profitra.db.models import (
     Strategy as StrategyRow,
@@ -305,6 +306,46 @@ def _paper_days(status: dict[str, Any]) -> int:
     return int(eligibility.get("paper_days_completed", 0) or 0)
 
 
+async def publish_trade_events(d1: D1Client) -> int:
+    """Write fills/closes to D1 so the Telegram Worker can notify the owner."""
+    async with session_scope() as session:
+        orders = (await session.scalars(
+            select(PaperOrder).order_by(PaperOrder.created_at.desc()).limit(20)
+        )).all()
+        trades = (await session.scalars(
+            select(Trade).where(Trade.closed_at.is_not(None))
+            .order_by(Trade.created_at.desc()).limit(20)
+        )).all()
+    rows: list[list[Any]] = []
+    for order in orders:
+        if order.filled_amount <= 0:
+            continue
+        rows.append([
+            f"order:{order.id}:{order.status}:{order.filled_amount}", utcnow().isoformat(),
+            "BUY", order.instrument, order.filled_amount, order.avg_fill_price, order.fees,
+            None, json.dumps({"status": order.status, "order_id": order.id}),
+        ])
+    for trade in trades:
+        rows.append([
+            f"trade:{trade.id}:closed", utcnow().isoformat(), "CLOSE", trade.instrument,
+            trade.amount, trade.exit_price or 0, trade.exit_fee, trade.pnl,
+            json.dumps({
+                "entry_price": trade.entry_price, "exit_price": trade.exit_price,
+                "pnl_pct": trade.pnl_pct, "entry_fee": trade.entry_fee,
+                "exit_fee": trade.exit_fee,
+            }),
+        ])
+    published = 0
+    for row in rows:
+        await d1.query(
+            "INSERT OR IGNORE INTO trade_events "
+            "(dedupe_key, ts, kind, symbol, amount, price, fee, pnl, payload) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row,
+        )
+        published += 1
+    return published
+
+
 async def run_once() -> dict[str, Any]:
     settings = get_settings()
     app = ProfitRaApplication(settings)
@@ -327,6 +368,7 @@ async def run_once() -> dict[str, Any]:
                 [datetime.now(UTC).isoformat(), json.dumps(state, default=str)],
             )
             published = True
+            await publish_trade_events(d1)
         return {
             "cycle": cycle, "commands": commands,
             "published": published, "ts": state["meta"]["ts"],

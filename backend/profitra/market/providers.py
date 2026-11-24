@@ -133,6 +133,45 @@ class KrakenPublicProvider:
         return await retry_async(call, attempts=2, base_delay=0.4,
                                  exceptions=(ProviderUnavailableError,))
 
+    async def _asset_map(self) -> dict[str, str]:
+        """Map wsname (XBT/USD) to Kraken REST key (XXBTZUSD)."""
+        cached = self._cache.get(("asset_map",), 3600.0)
+        if cached:
+            return cached
+        result = await self._get("AssetPairs", {}, ttl=3600.0)
+        mapping = {
+            str(data["wsname"]): key for key, data in result.items() if data.get("wsname")
+        }
+        self._cache.put(("asset_map",), mapping)
+        return mapping
+
+    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
+        """Batch ticker request — Kraken accepts many pairs in one call."""
+        if not symbols:
+            return []
+        mapping = await self._asset_map()
+        selected = [s for s in symbols if s in mapping][:100]
+        if not selected:
+            return []
+        result = await self._get("Ticker", {"pair": ",".join(self._pair(s) for s in selected)})
+        inverse = {v: k for k, v in mapping.items()}
+        tickers: list[Ticker] = []
+        for key, data in result.items():
+            symbol = inverse.get(key)
+            if not symbol:
+                continue
+            last = safe_float(data["c"][0])
+            bid = safe_float(data["b"][0])
+            ask = safe_float(data["a"][0])
+            close_prev = safe_float(data["c"][1]) or last
+            tickers.append(Ticker(
+                symbol=symbol, last=last, bid=bid, ask=ask,
+                volume_24h=safe_float(data.get("v", [0])[0]),
+                change_pct=(last - close_prev) / close_prev * 100 if close_prev else 0.0,
+                ts=datetime.now(UTC), source=self.name,
+            ))
+        return tickers
+
     async def get_ticker(self, symbol: str) -> Ticker:
         result = await self._get("Ticker", {"pair": self._pair(symbol)})
         data = next(iter(result.values()))
@@ -166,7 +205,7 @@ class KrakenPublicProvider:
     async def list_instruments(self) -> list[dict[str, Any]]:
         result = await self._get("AssetPairs", {}, ttl=3600.0)
         instruments: list[dict[str, Any]] = []
-        for data in result.values():
+        for key, data in result.items():
             symbol = data.get("wsname")
             if not symbol or "/" not in symbol:
                 continue
@@ -178,7 +217,7 @@ class KrakenPublicProvider:
                 if isinstance(data.get("ordermin"), list) else safe_float(data.get("ordermin")),
                 "price_precision": int(data.get("pair_decimals", 8)),
                 "amount_precision": int(data.get("lot_decimals", 8)),
-                "fee_pct": 0.26, "meta": {"altname": data.get("altname", "")},
+                "fee_pct": 0.26, "meta": {"altname": data.get("altname", ""), "rest_key": key},
             })
         return instruments
 
@@ -273,6 +312,30 @@ class MarketDataAggregator:
                     "provider": provider.name, "symbol": symbol, "error": str(exc)[:120],
                 })
         raise ProviderUnavailableError(f"no provider could supply a ticker for {symbol}")
+
+    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
+        method = getattr(self.primary, "get_tickers", None)
+        if method is None:
+            result: list[Ticker] = []
+            for symbol in symbols:
+                try:
+                    result.append(await self.get_ticker(symbol))
+                except ProviderUnavailableError:
+                    continue
+            return result
+        try:
+            tickers = await method(symbols)
+            self.active_source = self.primary.name
+            return tickers
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("batch ticker failed", extra={"error": str(exc)[:120]})
+            result = []
+            for symbol in symbols[:20]:
+                try:
+                    result.append(await self.get_ticker(symbol))
+                except ProviderUnavailableError:
+                    continue
+            return result
 
     async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
         for provider in self._ordered():

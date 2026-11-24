@@ -62,6 +62,24 @@ async def test_ai_rejects_invalid_llm_direction(isolated_database, bus):
     assert hypothesis.confidence <= 0.95
 
 
+async def test_provider_router_rotates_on_failure():
+    from profitra.ai.providers import ProviderRouter
+    from profitra.core.errors import LLMUnavailableError
+
+    class Failing:
+        name = "failing"
+        model = "bad"
+        available = True
+
+        async def complete(self, *args, **kwargs):
+            raise LLMUnavailableError("quota exhausted")
+
+    router = ProviderRouter([Failing(), FakeLLM("{}")])
+    response = await router.complete("test", system="", max_tokens=10)
+    assert response.provider == "fake"
+    assert "failing" in router.last_errors
+
+
 def test_extract_json():
     assert extract_json('prefix {"a": 1} suffix') == {"a": 1}
 

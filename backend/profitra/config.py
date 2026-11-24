@@ -69,11 +69,15 @@ class Settings(BaseSettings):
     # Market data
     kraken_enabled: bool = True
     kraken_pairs: str = "XBT/USD,ETH/USD,SOL/USD"
+    market_universe_auto: bool = True
+    market_universe_size: int = 24
+    market_candidates_per_cycle: int = 8
     market_scan_interval_seconds: int = 300
-    kraken_requests_per_minute: int = 12
+    kraken_requests_per_minute: int = 20
 
     # Cloud LLM
     llm_provider: LLMProviderName = LLMProviderName.GROQ
+    llm_provider_order: str = "groq,gemini,openrouter"
     llm_model: str = "llama-3.3-70b-versatile"
     groq_api_key: str = ""
     gemini_api_key: str = ""

@@ -96,3 +96,14 @@ def test_bot_formatting_respects_owner_allow_list():
     answer, _, kb = formatting.handle_command("/learning", payload, allowed=True)
     assert "из paper" in answer.lower()
     assert kb and kb["inline_keyboard"][0][0]["callback_data"] == "mode:paper"
+    assert any(
+        b["callback_data"] == "menu:/pause"
+        for row in kb["inline_keyboard"] for b in row
+    )
+
+    report = formatting.format_trade_event({
+        "kind": "CLOSE", "symbol": "XBT/USD", "amount": 0.01,
+        "price": 61000, "fee": 0.2, "pnl": 12.5,
+        "payload": json.dumps({"entry_price": 60000, "pnl_pct": 2.1}),
+    })
+    assert "Продажа" in report and "+12.50" in report and "61 000" in report

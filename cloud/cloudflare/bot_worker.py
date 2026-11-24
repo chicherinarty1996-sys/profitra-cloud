@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from workers import Response, WorkerEntrypoint, fetch
 
-from formatting import handle_command
+from formatting import format_trade_event, handle_command
 
 
 def _allowed(user_id: object, raw_list: str) -> bool:
@@ -54,10 +54,41 @@ class Default(WorkerEntrypoint):
         if path.startswith("/telegram/"):
             return await self._telegram(request, path.rsplit("/", 1)[-1])
 
+        if path == "/cron":
+            if request.headers.get("x-profitra-token") != getattr(self.env, "READ_TOKEN", ""):
+                return Response("Unauthorized", status=401)
+            return Response.json(await self._notify_trades())
+
         if path.startswith("/api/"):
             return await self._api(request, path[5:])
 
         return Response("PROFITRA worker. Use /telegram/<secret> or /api/<endpoint>.", status=200)
+
+    async def scheduled(self, controller, env, ctx):
+        await self._notify_trades()
+
+    async def _notify_trades(self) -> dict[str, int]:
+        rows = await self.env.DB.prepare(
+            "SELECT id, kind, symbol, amount, price, fee, pnl, payload "
+            "FROM trade_events WHERE notified = 0 ORDER BY id LIMIT 10"
+        ).run()
+        sent = 0
+        token = getattr(self.env, "TELEGRAM_BOT_TOKEN", "")
+        for row in rows.results or []:
+            try:
+                item = {key: getattr(row, key) for key in (
+                    "id", "kind", "symbol", "amount", "price", "fee", "pnl", "payload"
+                )}
+                chat_ids = [x for x in getattr(self.env, "ALLOWED_USER_IDS", "").split(",") if x.strip()]
+                for chat_id in chat_ids:
+                    await _send(token, int(chat_id), format_trade_event(item))
+                await self.env.DB.prepare(
+                    "UPDATE trade_events SET notified = 1 WHERE id = ?"
+                ).bind(getattr(row, "id")).run()
+                sent += 1
+            except Exception as exc:  # noqa: BLE001 - keep cron alive on one bad row
+                print(f"trade notification failed: {type(exc).__name__}")
+        return {"sent": sent}
 
     async def _telegram(self, request, secret: str):
         if secret != getattr(self.env, "WEBHOOK_SECRET", ""):

@@ -8,6 +8,7 @@ to deterministic analysis.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -147,6 +148,67 @@ class GeminiProvider:
             tokens_in=int(usage.get("promptTokenCount", 0)),
             tokens_out=int(usage.get("candidatesTokenCount", 0)),
         )
+
+
+class ProviderRouter:
+    """Try configured free providers in order; never fall back to a paid model."""
+
+    def __init__(self, providers: list[Any], *, model: str = "") -> None:
+        self.providers = [p for p in providers if p is not None]
+        self.name = "router"
+        self.model = model or (self.providers[0].model if self.providers else "none")
+        self._cooldown: dict[str, float] = {}
+        self.last_errors: dict[str, str] = {}
+
+    @property
+    def available(self) -> bool:
+        return bool(self.providers)
+
+    async def complete(self, prompt: str, *, system: str = "", max_tokens: int = 512,
+                       temperature: float = 0.2) -> LLMResponse:
+        now = time.monotonic()
+        usable = [p for p in self.providers
+                  if getattr(p, "available", False) and self._cooldown.get(p.name, 0) <= now]
+        if not usable:
+            raise LLMUnavailableError("no free LLM provider is currently available")
+        last: Exception | None = None
+        for provider in usable:
+            try:
+                response = await provider.complete(
+                    prompt, system=system, max_tokens=max_tokens, temperature=temperature
+                )
+                self.model = getattr(provider, "model", self.model)
+                return response
+            except Exception as exc:  # noqa: BLE001 - rotate on any provider/quota failure
+                last = exc
+                self.last_errors[provider.name] = str(exc)[:200]
+                self._cooldown[provider.name] = time.monotonic() + 300
+                logger.warning("LLM provider failed, rotating", extra={
+                    "provider": provider.name, "error": str(exc)[:120],
+                })
+        raise LLMUnavailableError(f"all free LLM providers failed: {last}")
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "providers": [getattr(p, "name", "?") for p in self.providers],
+            "available": self.available,
+            "last_errors": self.last_errors,
+        }
+
+
+def build_providers(settings: Settings | None = None) -> list[Any]:
+    settings = settings or get_settings()
+    factories: dict[str, Any] = {
+        "groq": (GroqProvider, settings.groq_api_key),
+        "gemini": (GeminiProvider, settings.gemini_api_key),
+        "openrouter": (OpenRouterProvider, settings.openrouter_api_key),
+    }
+    providers: list[Any] = []
+    for name in settings.llm_provider_order.split(","):
+        factory, key = factories.get(name.strip().lower(), (None, ""))
+        if factory and key:
+            providers.append(factory(settings))
+    return providers
 
 
 def build_provider(settings: Settings | None = None) -> Any:

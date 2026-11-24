@@ -14,7 +14,7 @@ from typing import Any
 
 from profitra.ai.budgets import LLMBudget
 from profitra.ai.provider import CloudLLMProvider, LLMResponse
-from profitra.ai.providers import build_provider, estimate_tokens, extract_json
+from profitra.ai.providers import ProviderRouter, build_providers, estimate_tokens, extract_json
 from profitra.config import Settings, get_settings
 from profitra.core.events import EventBus, EventType
 from profitra.core.logging import get_logger
@@ -81,7 +81,9 @@ class AICore:
     ) -> None:
         self.settings = settings or get_settings()
         self.bus = bus or EventBus()
-        self.provider = provider if provider is not None else build_provider(self.settings)
+        self.provider = provider if provider is not None else ProviderRouter(
+            build_providers(self.settings), model=self.settings.llm_model
+        )
         self.budget = budget or LLMBudget(self.settings)
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._llm_calls = 0
@@ -151,6 +153,7 @@ class AICore:
             "model": getattr(self.provider, "model", None),
             "llm_calls": self._llm_calls,
             "deterministic_fallbacks": self._fallback_calls,
+            "providers": getattr(self.provider, "status", lambda: {})(),
             "budget": self.budget.snapshot(),
         }
 

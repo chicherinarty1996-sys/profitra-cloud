@@ -194,8 +194,8 @@ class AICore:
         if cached and time.monotonic() - cached[0] < self.settings.llm_cache_ttl_seconds:
             return cached[1]
         try:
-            await self.budget.check(estimated_tokens=estimate_tokens(prompt) + 512)
-            response = await self._ask(prompt, max_tokens=512)
+            await self.budget.check(estimated_tokens=estimate_tokens(prompt) + 1200)
+            response = await self._ask(prompt, max_tokens=1200)
             if response is None:
                 return None
             parsed = extract_json(response.text)

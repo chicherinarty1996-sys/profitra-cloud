@@ -108,7 +108,10 @@ class Settings(BaseSettings):
     quote_max_age_seconds: int = 60
     paper_take_profit_pct: float = 2.0
     paper_stop_loss_pct: float = 1.0
-    paper_min_opportunity_score: float = 0.20
+    paper_min_opportunity_score: float = 0.12
+    paper_consensus_min: float = 0.25
+    paper_position_pct: float = 0.10
+    paper_min_confidence: float = 0.40
 
     # Backups
     backup_enabled: bool = True

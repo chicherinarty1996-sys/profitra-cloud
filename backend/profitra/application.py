@@ -288,6 +288,8 @@ class ProfitRaApplication:
         )
         params = (learned.params or {}) if apply_learning else {}
         min_confidence = float(params.get("min_confidence", 0.30))
+        if effective_mode == "PAPER":
+            min_confidence = max(min_confidence, self.settings.paper_min_confidence)
         max_spread = float(params.get("max_spread_pct", 1.0))
         if hypothesis.confidence < min_confidence:
             logger.info("skipped by learned confidence rule", extra={
@@ -300,12 +302,15 @@ class ProfitRaApplication:
         proposals = await self.strategies.propose(
             opportunity.symbol, await self.data.get_candles(opportunity.symbol, 60, 200),
             ai_direction=hypothesis.direction,
+            min_consensus=(
+                self.settings.paper_consensus_min if effective_mode == "PAPER" else 0.45
+            ),
         )
         if (
             not any(p.side == "BUY" for p in proposals)
             and effective_mode == "PAPER"
-            and hypothesis.direction == "LONG"
-            and hypothesis.confidence >= 0.5
+            and hypothesis.direction != "SHORT"
+            and hypothesis.confidence >= self.settings.paper_min_confidence
         ):
             # PAPER-only exploration: collect real execution statistics for the
             # learning loop even when classical strategies are all HOLD.
@@ -321,15 +326,19 @@ class ProfitRaApplication:
         result["proposals"] += len(proposals)
         if not proposals:
             return
-        matching = [p for p in proposals if p.side == hypothesis.direction]
+        wanted_side = {"LONG": "BUY", "SHORT": "SELL"}.get(hypothesis.direction, hypothesis.direction)
+        matching = [p for p in proposals if p.side == wanted_side]
         proposal = matching[0] if matching else proposals[0]
-        if hypothesis.direction != "WAIT" and proposal.side != hypothesis.direction:
+        if hypothesis.direction != "WAIT" and proposal.side != wanted_side:
             logger.info("AI hypothesis disagrees with strategy consensus; skipping",
                         extra={"symbol": opportunity.symbol})
             return
         instrument = await self._instrument(opportunity.symbol)
+        position_pct = (
+            self.settings.paper_position_pct if effective_mode == "PAPER" else 0.05
+        )
         amount = self._position_size(await self.portfolio.cash(), proposal.strength,
-                                     opportunity.ticker.last, instrument)
+                                     opportunity.ticker.last, instrument, position_pct)
         intent = OrderIntent(
             symbol=opportunity.symbol, side=proposal.side, amount=amount,
             reference_price=opportunity.ticker.last, mode=await self.lifecycle.effective_mode(),
@@ -370,11 +379,11 @@ class ProfitRaApplication:
             }
 
     @staticmethod
-    def _position_size(cash: float, strength: float, price: float, instrument: dict[str, Any]) -> float:
+    def _position_size(cash: float, strength: float, price: float, instrument: dict[str, Any],
+                       position_pct: float = 0.05) -> float:
         if price <= 0:
             return 0.0
-        # Conservative: at most 5% of cash per entry, reduced by consensus strength.
-        notional = cash * 0.05 * max(min(strength, 1.0), 0.2)
+        notional = cash * position_pct * max(min(strength, 1.0), 0.2)
         amount = notional / price
         minimum = float(instrument.get("min_order_size", 0.0))
         return amount if amount >= minimum else 0.0

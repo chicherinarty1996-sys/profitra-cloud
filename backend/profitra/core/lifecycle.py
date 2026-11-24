@@ -1,0 +1,233 @@
+"""Lifecycle Manager: component health, state transitions, safe trading gates."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass
+from enum import StrEnum
+from typing import Any, Protocol
+
+from profitra.config import Settings, TradingMode, get_settings
+from profitra.core.errors import LiveTradingNotAllowedError, TradingHaltedError
+from profitra.core.events import EventBus, EventType
+from profitra.core.logging import get_logger
+from profitra.core.utils import ensure_aware, utcnow
+from profitra.db.base import session_scope
+from profitra.db.repositories import EventRepository, StateRepository
+
+logger = get_logger(__name__)
+
+
+class SystemStatus(StrEnum):
+    INITIALIZING = "INITIALIZING"
+    RUNNING = "RUNNING"
+    DEGRADED = "DEGRADED"
+    PAUSED = "PAUSED"
+    STOPPED = "STOPPED"
+    EMERGENCY_STOPPED = "EMERGENCY_STOPPED"
+
+
+@dataclass(frozen=True, slots=True)
+class HealthReport:
+    name: str
+    healthy: bool
+    detail: str = ""
+    critical: bool = True
+
+
+class HealthCheck(Protocol):
+    name: str
+    critical: bool
+
+    def __call__(self) -> Awaitable[HealthReport]: ...
+
+
+@dataclass(slots=True)
+class _Component:
+    name: str
+    check: Callable[[], Awaitable[HealthReport]]
+    critical: bool
+
+
+class LifecycleManager:
+    """Owns the single authoritative system state (also persisted in DB)."""
+
+    def __init__(self, settings: Settings | None = None, bus: EventBus | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.bus = bus or EventBus()
+        self.status = SystemStatus.INITIALIZING
+        self.components: dict[str, _Component] = {}
+        self.last_health: list[HealthReport] = []
+        self._lock = asyncio.Lock()
+
+    def register(self, name: str, check: Callable[[], Awaitable[HealthReport]], *, critical: bool = True) -> None:
+        self.components[name] = _Component(name=name, check=check, critical=critical)
+
+    async def start(self) -> None:
+        async with self._lock:
+            await self._transition(SystemStatus.RUNNING, reason="system started")
+            async with session_scope() as session:
+                state = await StateRepository(session).get()
+                if state.paper_started_at is None:
+                    state.paper_started_at = utcnow()
+                state.trading_mode = self.settings.trading_mode.value
+            await self.bus.emit(EventType.SYSTEM_STARTED, status=self.status.value)
+
+    async def health_check(self) -> list[HealthReport]:
+        reports: list[HealthReport] = []
+        for component in self.components.values():
+            try:
+                report = await asyncio.wait_for(component.check(), timeout=10)
+            except TimeoutError:
+                report = HealthReport(component.name, False, "health check timed out", component.critical)
+            except Exception as exc:  # noqa: BLE001 - a failing check must degrade the system
+                report = HealthReport(component.name, False, str(exc)[:200], component.critical)
+            reports.append(report)
+        self.last_health = reports
+        failed_critical = [r for r in reports if not r.healthy and r.critical]
+        if failed_critical and self.status in (SystemStatus.RUNNING, SystemStatus.DEGRADED):
+            logger.error("critical component unhealthy", extra={
+                "components": [r.name for r in failed_critical],
+            })
+            await self._transition(SystemStatus.DEGRADED, reason="critical component failure")
+            await self.bus.emit(
+                EventType.COMPONENT_DEGRADED,
+                components=[r.name for r in failed_critical],
+            )
+        elif not failed_critical and self.status == SystemStatus.DEGRADED:
+            await self._transition(SystemStatus.RUNNING, reason="components recovered")
+        async with session_scope() as session:
+            state = await StateRepository(session).get()
+            state.last_health_check_at = utcnow()
+        return reports
+
+    async def pause(self, reason: str = "operator request") -> None:
+        async with self._lock:
+            await self._transition(SystemStatus.PAUSED, reason=reason, pause_reason=reason)
+            await self.bus.emit(EventType.SYSTEM_PAUSED, reason=reason)
+
+    async def resume(self) -> None:
+        async with self._lock:
+            if self.status == SystemStatus.EMERGENCY_STOPPED:
+                raise TradingHaltedError("emergency stop requires manual reset by the owner")
+            unhealthy = [r.name for r in self.last_health if not r.healthy and r.critical]
+            if unhealthy:
+                raise TradingHaltedError(f"cannot resume: unhealthy components: {', '.join(unhealthy)}")
+            await self._transition(SystemStatus.RUNNING, reason="resumed", pause_reason=None)
+            await self.bus.emit(EventType.SYSTEM_RESUMED)
+
+    async def emergency_stop(self, reason: str = "operator request") -> None:
+        """Block all new orders. Never force-closes positions automatically."""
+        async with self._lock:
+            await self._transition(
+                SystemStatus.EMERGENCY_STOPPED,
+                reason=reason,
+                emergency_reason=reason,
+            )
+            await self.bus.emit(EventType.EMERGENCY_STOP, reason=reason)
+        logger.critical("EMERGENCY STOP activated", extra={"reason": reason})
+
+    async def reset_emergency_stop(self, *, owner_confirmed: bool) -> None:
+        if not owner_confirmed:
+            raise TradingHaltedError("owner confirmation is required to reset an emergency stop")
+        async with self._lock:
+            await self._transition(
+                SystemStatus.PAUSED, reason="emergency stop reset by owner",
+                emergency_reason=None, pause_reason="awaiting operator resume",
+            )
+
+    async def stop(self, reason: str = "system stop") -> None:
+        async with self._lock:
+            await self._transition(SystemStatus.STOPPED, reason=reason)
+            await self.bus.emit(EventType.SYSTEM_STOPPED, reason=reason)
+
+    @property
+    def can_trade(self) -> bool:
+        return self.status in (SystemStatus.RUNNING, SystemStatus.DEGRADED)
+
+    def assert_can_trade(self) -> None:
+        if not self.can_trade:
+            raise TradingHaltedError(f"trading halted: system status is {self.status.value}")
+
+    async def live_eligibility(self) -> dict[str, Any]:
+        """Report all independent gates; LIVE stays blocked unless every gate is open."""
+        async with session_scope() as session:
+            state = await StateRepository(session).get()
+        paper_start = state.paper_started_at
+        days = 0
+        if paper_start is not None:
+            days = (utcnow() - ensure_aware(paper_start)).days
+        checks = {
+            "explicit_env_flag": self.settings.live_trading_enabled,
+            "explicit_trading_mode": self.settings.trading_mode == TradingMode.LIVE,
+            "explicit_environment": self.settings.environment.value == "live",
+            "owner_approval_in_database": state.live_approved_by_user,
+            "paper_days_completed": days,
+            "paper_period_required": self.settings.min_paper_days_before_live,
+            "system_running": self.can_trade,
+        }
+        checks["eligible"] = all([
+            checks["explicit_env_flag"],
+            checks["explicit_trading_mode"],
+            checks["explicit_environment"],
+            checks["owner_approval_in_database"],
+            checks["paper_days_completed"] >= checks["paper_period_required"],
+            checks["system_running"],
+        ])
+        return checks
+
+    async def assert_live_allowed(self) -> None:
+        eligibility = await self.live_eligibility()
+        if not eligibility["eligible"]:
+            raise LiveTradingNotAllowedError(
+                "LIVE trading is blocked; all required gates must be open",
+                details=eligibility,
+            )
+
+    async def approve_live(self, *, user_id: int) -> dict[str, Any]:
+        """Owner-only action. Does not itself enable LIVE — it only opens one gate."""
+        allowed = self.settings.allowed_telegram_user_ids
+        if allowed and user_id not in allowed:
+            raise TradingHaltedError("user is not in the owner allow-list")
+        async with session_scope() as session:
+            repo = StateRepository(session)
+            state = await repo.get()
+            if state.paper_started_at is None:
+                await repo.update(paper_started_at=utcnow())
+            state = await repo.get()
+            state.live_approved_by_user = True
+            state.live_approved_at = utcnow()
+            await EventRepository(session).audit(
+                actor=f"telegram:{user_id}", action="LIVE_APPROVAL_GRANTED",
+                target="system_state", after={"live_approved_by_user": True},
+            )
+        return await self.live_eligibility()
+
+    def snapshot(self, eligibility: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "status": self.status.value,
+            "trading_mode": self.settings.trading_mode.value,
+            "can_trade": self.can_trade,
+            "components": [asdict(r) for r in self.last_health],
+            "live_eligibility": eligibility,
+            "now": utcnow().isoformat(),
+        }
+
+    async def _transition(self, new_status: SystemStatus, *, reason: str, **extra: Any) -> None:
+        old = self.status
+        self.status = new_status
+        async with session_scope() as session:
+            repo = StateRepository(session)
+            fields: dict[str, Any] = {"status": new_status.value, "trading_mode": self.settings.trading_mode.value}
+            for key in ("pause_reason", "emergency_reason"):
+                if key in extra:
+                    fields[key] = extra[key]
+            await repo.update(**fields)
+            await EventRepository(session).system_event(
+                level="INFO" if new_status != SystemStatus.EMERGENCY_STOPPED else "CRITICAL",
+                event="state_transition",
+                message=f"{old.value} -> {new_status.value}: {reason}",
+                old=old.value, new=new_status.value, reason=reason,
+            )
+        logger.info("state transition", extra={"old": old.value, "new": new_status.value, "reason": reason})

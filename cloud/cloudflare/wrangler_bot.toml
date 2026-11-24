@@ -1,0 +1,8 @@
+name = "profitra-bot"
+main = "bot_worker.py"
+compatibility_date = "2026-09-08"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "profitra-state"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

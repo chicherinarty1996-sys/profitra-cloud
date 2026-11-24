@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+body { @apply bg-base text-slate-200 antialiased; }
+* { scrollbar-width: thin; scrollbar-color: #253047 transparent; }
+
+@layer components {
+  .card { @apply rounded-xl border border-line bg-panel p-4 shadow-lg shadow-black/20; }
+  .label { @apply text-xs uppercase tracking-wider text-muted; }
+  .value { @apply font-mono text-xl font-semibold text-slate-100; }
+  .btn { @apply rounded-lg border border-line bg-panel2 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-accent/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40; }
+  .btn-danger { @apply border-danger/40 text-danger hover:border-danger hover:text-danger; }
+  .badge { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold; }
+  .table { @apply w-full text-left text-sm; }
+  .table th { @apply border-b border-line px-3 py-2 text-xs uppercase tracking-wider text-muted; }
+  .table td { @apply border-b border-line/50 px-3 py-2 font-mono text-xs; }
+}

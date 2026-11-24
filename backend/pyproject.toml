@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "profitra"
+version = "0.1.0"
+description = "Autonomous multi-market trading and portfolio management platform"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["profitra*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: needs external services or a real database",
+    "slow: long-running simulation",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = ["data", "logs", "backups", "frontend", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "S"]
+ignore = ["S101", "S311", "B008", "ASYNC240", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"profitra/config.py" = ["S104"]  # API host must be bind-configurable inside a container
+"tests/*" = ["S105", "S106"]

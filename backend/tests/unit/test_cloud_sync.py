@@ -1,0 +1,88 @@
+"""Cloud runner: D1 REST client, queued commands and bot command formatting."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+
+from profitra.cloud_sync import D1Client, process_commands
+
+CLOUD_DIR = Path(__file__).resolve().parents[3] / "cloud" / "cloudflare"
+sys.path.insert(0, str(CLOUD_DIR))
+import formatting  # noqa: E402
+
+
+def test_d1_client_from_env_returns_none_without_credentials(monkeypatch):
+    for key in ("PROFITRA_CF_ACCOUNT_ID", "PROFITRA_CF_D1_ID", "PROFITRA_CF_API_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    assert D1Client.from_env() is None
+
+
+async def test_d1_client_queries_and_returns_results():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer secret"
+        body = json.loads(request.content)
+        assert body["sql"] == "SELECT ?"
+        assert body["params"] == ["42"]
+        return httpx.Response(200, json={
+            "success": True,
+            "result": [{"results": [{"answer": "42"}], "success": True}],
+        })
+
+    transport = httpx.MockTransport(handler)
+    client = D1Client("acc", "db", "secret", httpx.AsyncClient(transport=transport))
+    assert await client.query("SELECT ?", [42]) == [{"answer": "42"}]
+
+
+async def test_queued_commands_are_applied_and_marked_done():
+    rows = [
+        {"id": 1, "command": "pause", "args": "maintenance", "status": "PENDING"},
+        {"id": 2, "command": "unknown", "args": "", "status": "PENDING"},
+    ]
+    updates: list[list[object]] = []
+
+    class FakeD1:
+        async def query(self, sql, params=None):
+            if sql.startswith("SELECT"):
+                return rows
+            updates.append(params or [])
+            return []
+
+    lifecycle = SimpleNamespace(
+        pause=AsyncMock(), resume=AsyncMock(), emergency_stop=AsyncMock(),
+        reset_emergency_stop=AsyncMock(), can_trade=True,
+    )
+    scanner = SimpleNamespace(scan=AsyncMock())
+    app = SimpleNamespace(lifecycle=lifecycle, scanner=scanner, cycle=AsyncMock())
+
+    result = await process_commands(app, FakeD1())  # type: ignore[arg-type]
+    assert result == [
+        {"command": "pause", "result": "OK"},
+        {"command": "unknown", "result": "UNKNOWN_COMMAND"},
+    ]
+    lifecycle.pause.assert_awaited_once_with("maintenance")
+    assert len(updates) == 2
+
+
+def test_bot_formatting_respects_owner_allow_list():
+    payload = {
+        "system/status": {"system": {"status": "RUNNING", "trading_mode": "PAPER"},
+                          "scanner": {"active_source": "kraken"}},
+        "portfolio": {"total_equity": 1000, "currency": "USD", "cash": 900,
+                      "positions_value": 100, "realized_pnl": 0, "unrealized_pnl": 0},
+        "markets/prices": {"XBT/USD": 50000},
+        "market/opportunities": [],
+    }
+    denied, cmd = formatting.handle_command("/stop", payload, allowed=False)
+    assert "запрещён" in denied.lower() and cmd is None
+
+    answer, cmd = formatting.handle_command("/stop", payload, allowed=True)
+    assert "Аварийная остановка" in answer and cmd == "stop"
+
+    answer, cmd = formatting.handle_command("/status", payload, allowed=True)
+    assert "RUNNING" in answer and "1 000.00" in answer.replace(",", "") and cmd is None

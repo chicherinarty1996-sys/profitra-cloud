@@ -1,0 +1,52 @@
+# Secrets and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+credentials/
+tokens/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime data / logs / local databases
+data/
+logs/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+backups/*.dump
+backups/*.sql.gz
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Cloud tooling
+.wrangler/
+cloud/**/.wrangler/
+terraform.tfstate*

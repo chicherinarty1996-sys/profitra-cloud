@@ -1,0 +1,34 @@
+# Telegram bot registration (do it yourself)
+
+PROFITRA does not invent tokens and never asks for your personal data. Create the
+bot yourself:
+
+1. Open Telegram, find **@BotFather**, send `/newbot`.
+2. Choose a name (e.g. `PROFITRA`) and a unique username ending in `bot`.
+3. BotFather returns a token. Copy it.
+4. Get your numeric user ID: send `/start` to **@userinfobot** (or
+   **@getmyid_bot**). Copy the `Id` field.
+5. On the machine running PROFITRA, copy `.env.example` to `.env` and set:
+   ```
+   PROFITRA_TELEGRAM_BOT_TOKEN=<token from BotFather>
+   PROFITRA_TELEGRAM_ALLOWED_USER_IDS=<your numeric ID>
+   ```
+   Multiple owner IDs can be comma-separated. An empty list denies everyone.
+6. Restart PROFITRA. Send `/start` to your bot — you should see the main menu.
+
+Cloud deployment (Russia, no VM): do **not** use polling. Set the webhook to the
+Cloudflare Worker as described in [`CLOUD_RU.md`](CLOUD_RU.md). All secrets then
+live in Cloudflare Secrets and GitHub Secrets, not in `.env` on your PC. The
+Worker verifies your user ID before answering any command.
+
+Optional hardening:
+- Keep the allow-list to one owner ID; an empty list denies everyone.
+- Rotate the token with BotFather (`/revoke`) if it was ever exposed.
+- Never paste the token into chat, issues, screenshots or source files.
+- If a token leaks, revoke it with BotFather (`/revoke`) and update `.env`.
+
+Commands: `/start /status /balance /portfolio /markets /scanner /strategies
+/performance /trades /risk /activity /pause /resume /stop /help`.
+
+All control commands are restricted to the owner allow-list and audited.
+`/stop` activates Emergency Stop; it does not close positions automatically.

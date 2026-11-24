@@ -1,0 +1,319 @@
+"""One-shot cloud worker for GitHub Actions.
+
+The engine is event-driven: each scheduled GitHub Actions run initialises the
+database, processes owner commands queued by the Telegram Worker, performs one
+analysis cycle and publishes a compact state snapshot to Cloudflare D1. There is
+no long-lived process and no user computer involved.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+
+from profitra.application import ProfitRaApplication
+from profitra.backtesting.metrics import compute_metrics
+from profitra.config import get_settings
+from profitra.core.logging import get_logger
+from profitra.core.utils import utcnow
+from profitra.db.base import create_tables, init_engine, session_scope
+from profitra.db.models import (
+    AIActivity,
+    AIDecision,
+    AuditLog,
+    BacktestResult,
+    LiveOrder,
+    MarketInstrument,
+    NewsItem,
+    PaperOrder,
+    RiskEvent,
+    SystemEvent,
+)
+from profitra.db.models import (
+    Strategy as StrategyRow,
+)
+
+logger = get_logger(__name__)
+
+
+class D1Client:
+    """Minimal Cloudflare D1 REST client used only by the scheduled runner."""
+
+    def __init__(
+        self, account_id: str, database_id: str, token: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.account_id = account_id
+        self.database_id = database_id
+        self.token = token
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(20.0))
+        self.url = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{account_id}/d1/database/{database_id}/query"
+        )
+
+    @classmethod
+    def from_env(cls) -> D1Client | None:
+        account = os.getenv("PROFITRA_CF_ACCOUNT_ID", "")
+        database = os.getenv("PROFITRA_CF_D1_ID", "")
+        token = os.getenv("PROFITRA_CF_API_TOKEN", "")
+        if not all((account, database, token)):
+            logger.warning("Cloudflare D1 sync is not configured; running without web/telemetry state")
+            return None
+        return cls(account, database, token)
+
+    async def close(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
+
+    async def query(self, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {"sql": sql}
+        if params:
+            payload["params"] = [str(p) for p in params]
+        response = await self._client.post(
+            self.url, json=payload,
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not body.get("success"):
+            raise RuntimeError(f"D1 query failed: {str(body.get('errors'))[:200]}")
+        results = body.get("result") or []
+        return list(results[0].get("results") or []) if results else []
+
+
+async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[str, Any]]:
+    rows = await d1.query(
+        "SELECT id, command, args, status FROM commands WHERE status = 'PENDING' ORDER BY id LIMIT 5"
+    )
+    processed: list[dict[str, Any]] = []
+    for row in rows:
+        command = str(row.get("command", ""))
+        args = str(row.get("args", ""))
+        result = "OK"
+        try:
+            if command == "pause":
+                await app.lifecycle.pause(args or "telegram command")
+            elif command == "resume":
+                await app.lifecycle.resume()
+            elif command == "stop":
+                await app.lifecycle.emergency_stop(args or "telegram emergency stop")
+            elif command == "reset_stop":
+                await app.lifecycle.reset_emergency_stop(owner_confirmed=True)
+            elif command == "scan":
+                await app.scanner.scan(force=True)
+            elif command == "cycle":
+                await app.cycle()
+            else:
+                result = "UNKNOWN_COMMAND"
+        except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
+            result = f"ERROR: {exc.__class__.__name__}"
+        await d1.query(
+            "UPDATE commands SET status = 'DONE', result = ?, processed_at = ? WHERE id = ?",
+            [result, utcnow().isoformat(), row["id"]],
+        )
+        processed.append({"command": command, "result": result})
+    return processed
+
+
+async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
+    """Build the JSON payload served by the Cloudflare read-only API."""
+    status = await app.status()
+    prices = await app.portfolio.latest_prices()
+    portfolio_state = status["portfolio"]
+    health = await app.health()
+    eligibility = await app.lifecycle.live_eligibility()
+
+    async with session_scope() as session:
+        instruments = (await session.scalars(select(MarketInstrument))).all()
+        strategies = (await session.scalars(select(StrategyRow))).all()
+        backtests = (await session.scalars(
+            select(BacktestResult).order_by(BacktestResult.id.desc()).limit(30)
+        )).all()
+        risks = (await session.scalars(
+            select(RiskEvent).order_by(RiskEvent.id.desc()).limit(50)
+        )).all()
+        ai_activity = (await session.scalars(
+            select(AIActivity).order_by(AIActivity.id.desc()).limit(50)
+        )).all()
+        decisions = (await session.scalars(
+            select(AIDecision).order_by(AIDecision.ts.desc()).limit(30)
+        )).all()
+        news = (await session.scalars(select(NewsItem).order_by(NewsItem.id.desc()).limit(30))).all()
+        system_events = (await session.scalars(
+            select(SystemEvent).order_by(SystemEvent.id.desc()).limit(50)
+        )).all()
+        paper_orders = (await session.scalars(
+            select(PaperOrder).order_by(PaperOrder.created_at.desc()).limit(50)
+        )).all()
+        live_orders = (await session.scalars(
+            select(LiveOrder).order_by(LiveOrder.created_at.desc()).limit(50)
+        )).all()
+
+    history = await app.portfolio.history()
+    trades = await app.portfolio.trades()
+    equity = [row["equity"] for row in history] or [float(app.settings.initial_capital)]
+    audit = await app.auditor.audit(
+        strategy_id="portfolio", metrics=compute_metrics(equity, trades),
+        paper_days=_paper_days(status),
+    )
+
+    return {
+        "meta": {
+            "ts": utcnow().isoformat(),
+            "generated_by": "github-actions",
+            "cycle": status.get("last_cycle", {}),
+            "audit": audit,
+        },
+        "system/status": status,
+        "system/health": health,
+        "system/config": app.settings.public_dict(),
+        "system/events": [_event(r.ts, r.level, r.event, r.message) for r in system_events],
+        "portfolio": portfolio_state,
+        "portfolio/balance": {
+            "cash": portfolio_state["cash"], "equity": portfolio_state["total_equity"],
+            "invested": portfolio_state["positions_value"], "currency": portfolio_state["currency"],
+        },
+        "portfolio/positions": portfolio_state["positions"],
+        "portfolio/history": history,
+        "portfolio/performance": compute_metrics(equity, trades),
+        "portfolio/trades": trades,
+        "markets": {
+            "instruments": [{"symbol": k, "last": v} for k, v in prices.items()],
+            "active_source": status["scanner"]["active_source"],
+        },
+        "markets/prices": prices,
+        "markets/instruments": [{
+            "id": r.id, "exchange": r.exchange, "symbol": r.symbol,
+            "base": r.base, "quote": r.quote, "status": r.status,
+            "min_order_size": r.min_order_size, "fee_pct": r.fee_pct,
+        } for r in instruments],
+        "markets/opportunities": status["scanner"]["last_results"],
+        "markets/scanner": {
+            "last_results": status["scanner"]["last_results"],
+            "active_source": status["scanner"]["active_source"],
+            "interval_seconds": app.settings.market_scan_interval_seconds,
+        },
+        "strategies": [{
+            "id": r.id, "name": r.name, "family": r.family, "version": r.version,
+            "description": r.description, "params": r.params,
+            "status": r.status, "is_active": r.is_active,
+        } for r in strategies],
+        "strategies/results": [{
+            "id": r.id, "strategy_id": r.strategy_id, "dataset": r.dataset,
+            "metrics": r.metrics, "created_at": r.created_at.isoformat(),
+        } for r in backtests],
+        "strategies/active": [{
+            "id": r.id, "status": r.status, "is_active": r.is_active,
+        } for r in strategies if r.is_active],
+        "risk/status": {
+            "lifecycle": status["system"], "can_trade": app.lifecycle.can_trade,
+            "equity": portfolio_state["total_equity"], "drawdown_pct": portfolio_state["drawdown_pct"],
+            "eligibility": eligibility,
+        },
+        "risk/limits": app.risk.limits.as_dict(),
+        "risk/events": [{
+            "id": r.id, "ts": r.ts.isoformat(), "type": r.event_type,
+            "decision": r.decision, "reason": r.reason, "details": r.details,
+        } for r in risks],
+        "trading/orders": [{
+            "id": r.id, "symbol": r.instrument, "side": r.side, "amount": r.amount,
+            "status": r.status, "filled_amount": r.filled_amount,
+            "avg_fill_price": r.avg_fill_price, "fees": r.fees,
+        } for r in paper_orders] + [{
+            "id": r.id, "symbol": r.instrument, "side": r.side, "amount": r.amount,
+            "status": r.status, "filled_amount": r.filled_amount,
+            "avg_fill_price": r.avg_fill_price, "fees": r.fees,
+        } for r in live_orders],
+        "trading/history": trades,
+        "trading/paper/status": {
+            "mode": app.settings.trading_mode.value,
+            "live_enabled": app.settings.is_live,
+        },
+        "ai/activity": [{
+            "ts": r.ts.isoformat(), "module": r.module, "action": r.action,
+            "status": r.status, "detail": r.detail,
+        } for r in ai_activity],
+        "ai/decisions": [{
+            "id": r.id, "ts": r.ts.isoformat(), "symbol": r.context.get("symbol"),
+            "hypothesis": r.hypothesis, "decision": r.decision,
+            "rationale": r.rationale, "outcome": r.outcome,
+        } for r in decisions],
+        "news": [{
+            "title": r.title, "source": r.source, "url": r.url,
+            "relevance": r.relevance, "verified": r.verified,
+            "injection_detected": bool((r.raw or {}).get("injection_detected")),
+        } for r in news],
+        "audit_logs": [{
+            "ts": r.ts.isoformat(), "actor": r.actor,
+            "action": r.action, "target": r.target, "outcome": r.outcome,
+        } for r in (await _audit_logs())],
+    }
+
+
+async def _audit_logs() -> list[AuditLog]:
+    async with session_scope() as session:
+        return list((await session.scalars(
+            select(AuditLog).order_by(AuditLog.id.desc()).limit(30)
+        )).all())
+
+
+def _event(ts: Any, level: str, event: str, message: str) -> dict[str, Any]:
+    return {
+        "ts": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+        "level": level, "event": event, "message": message,
+    }
+
+
+def _paper_days(status: dict[str, Any]) -> int:
+    system = status.get("system", {})
+    eligibility = system.get("live_eligibility") or {}
+    return int(eligibility.get("paper_days_completed", 0) or 0)
+
+
+async def run_once() -> dict[str, Any]:
+    settings = get_settings()
+    app = ProfitRaApplication(settings)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    init_engine(settings.database_url)
+    await create_tables()
+    await app.initialize()
+    d1 = D1Client.from_env()
+    commands: list[dict[str, Any]] = []
+    published = False
+    try:
+        if d1:
+            commands = await process_commands(app, d1)
+        cycle = await app.cycle()
+        state = await build_state(app)
+        state["meta"]["commands"] = commands
+        if d1:
+            await d1.query(
+                "INSERT INTO bot_state (ts, payload) VALUES (?, ?)",
+                [datetime.now(UTC).isoformat(), json.dumps(state, default=str)],
+            )
+            published = True
+        return {
+            "cycle": cycle, "commands": commands,
+            "published": published, "ts": state["meta"]["ts"],
+        }
+    finally:
+        await app.data.close()
+        if d1:
+            await d1.close()
+
+
+async def _main() -> None:
+    result = await run_once()
+    print(json.dumps(result, default=str, ensure_ascii=False))
+
+
+if __name__ == "__main__":  # pragma: no cover - entry point for GitHub Actions
+    asyncio.run(_main())

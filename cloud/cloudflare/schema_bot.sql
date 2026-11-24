@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS bot_state (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS commands (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  command TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  created_at TEXT NOT NULL,
+  processed_at TEXT,
+  result TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_commands_pending ON commands(status, id);

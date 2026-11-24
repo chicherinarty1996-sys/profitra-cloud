@@ -1,0 +1,8 @@
+name = "profitra-ui"
+main = "ui_worker.py"
+compatibility_date = "2026-09-08"
+compatibility_flags = ["python_workers", "disable_python_external_sdk"]
+
+[assets]
+directory = "../../frontend/dist"
+binding = "ASSETS"

@@ -42,7 +42,7 @@ class Default(WorkerEntrypoint):
         if request.method == "OPTIONS":
             return Response("", headers={
                 "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Headers": "content-type, x-profitra-token",
+                "Access-Control-Allow-Headers": "content-type, authorization, x-profitra-token",
                 "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
             })
 
@@ -58,7 +58,7 @@ class Default(WorkerEntrypoint):
         if secret != getattr(self.env, "WEBHOOK_SECRET", ""):
             return Response("Unauthorized", status=401)
         try:
-            update = await request.json()
+            update = json.loads(await request.text())
         except Exception:
             return Response("Bad request", status=400)
 
@@ -102,6 +102,9 @@ class Default(WorkerEntrypoint):
         if not row.results:
             return {"meta": {"ts": None, "cycle": {}}}
         try:
-            return json.loads(row.results[0]["payload"])
-        except (ValueError, TypeError, KeyError):
+            item = row.results[0]
+            # D1 rows are JS proxies in Python Workers: attributes, not .get().
+            raw = getattr(item, "payload", None) or item["payload"]
+            return json.loads(str(raw))
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             return {"meta": {"ts": None, "cycle": {}}}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from workers import Response, WorkerEntrypoint, fetch
 
@@ -36,8 +37,7 @@ async def _send(token: str, chat_id: object, text: str) -> None:
 
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
-        url = request.url
-        path = url.split("?")[0]
+        path = urlparse(str(request.url)).path
 
         if request.method == "OPTIONS":
             return Response("", headers={

@@ -56,6 +56,6 @@ export const endpoints = {
   riskEvents: () => api<{ ts: string; decision: string; reason: string }[]>('/risk/events'),
   orders: () => api<{ id: string; symbol: string; side: string; amount: number; status: string; avg_fill_price: number; fees: number }[]>('/trading/orders'),
   config: () => api<import('../types').Config>('/system/config'),
-  learning: () => api<import('../types').LearningReport>('/learning/lessons'),
+  learning: () => api<import('../types').LearningReport>('/learning/report'),
   events: () => api<{ ts: string; level: string; event: string; message: string }[]>('/system/events'),
 }

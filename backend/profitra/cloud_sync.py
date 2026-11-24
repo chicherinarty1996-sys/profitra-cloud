@@ -257,6 +257,7 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
             "lessons": len(learning.lessons), "params": learning.params,
             "live_applies": False,
         },
+        "learning/report": learning.as_dict(),
         "learning/lessons": learning.lessons,
         "audit_logs": [{
             "ts": r.ts.isoformat(), "actor": r.actor,

@@ -21,6 +21,37 @@ KEYBOARD = [
 ]
 
 
+BOTTOM_LABELS: dict[str, str] = {
+    "📊 Статус": "/status",
+    "💰 Баланс": "/balance",
+    "📈 Портфель": "/portfolio",
+    "🌐 Рынки": "/markets",
+    "🔎 Сканер": "/scanner",
+    "🤖 ИИ": "/ask",
+    "🧠 Обучение": "/learning",
+    "⚙️ Режим": "/mode",
+}
+
+
+def bottom_keyboard() -> dict[str, Any]:
+    """Persistent reply keyboard pinned at the bottom of the chat."""
+    items = list(BOTTOM_LABELS)
+    return {
+        "keyboard": [items[:3], items[3:6], items[6:]],
+        "resize_keyboard": True,
+        "persistent": True,
+        "one_time_keyboard": False,
+    }
+
+
+def command_from_text(text: str) -> str:
+    """Bottom buttons send their label as plain text — map it to a command."""
+    stripped = (text or "").strip()
+    if stripped.startswith("/"):
+        return stripped
+    return BOTTOM_LABELS.get(stripped, stripped)
+
+
 def main_keyboard() -> dict[str, Any]:
     return {
         "inline_keyboard": [

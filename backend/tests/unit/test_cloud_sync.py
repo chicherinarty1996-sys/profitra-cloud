@@ -101,6 +101,12 @@ def test_bot_formatting_respects_owner_allow_list():
         for row in kb["inline_keyboard"] for b in row
     )
 
+    kb_bottom = formatting.bottom_keyboard()
+    assert kb_bottom["persistent"] is True
+    assert sum(len(row) for row in kb_bottom["keyboard"]) == len(formatting.BOTTOM_LABELS)
+    assert formatting.command_from_text("📊 Статус") == "/status"
+    assert formatting.command_from_text("/risk") == "/risk"
+
     prompt = formatting.build_ask_prompt("почему нет сделок?", payload)
     assert "почему нет сделок?" in prompt
     assert "Never claim that you placed" in formatting.ASK_SYSTEM

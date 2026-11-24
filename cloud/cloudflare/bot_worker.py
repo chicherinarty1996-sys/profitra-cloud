@@ -12,7 +12,14 @@ from urllib.parse import urlparse
 
 from workers import Response, WorkerEntrypoint, fetch
 
-from formatting import ASK_SYSTEM, build_ask_prompt, format_trade_event, handle_command
+from formatting import (
+    ASK_SYSTEM,
+    bottom_keyboard,
+    build_ask_prompt,
+    command_from_text,
+    format_trade_event,
+    handle_command,
+)
 
 
 def _allowed(user_id: object, raw_list: str) -> bool:
@@ -33,10 +40,15 @@ async def _post(token: str, method: str, body: dict) -> None:
     )
 
 
-async def _send(token: str, chat_id: object, text: str, keyboard: dict | None = None) -> None:
+async def _send(
+    token: str, chat_id: object, text: str, keyboard: dict | None = None,
+    *, bottom: bool = False,
+) -> None:
     body: dict = {"chat_id": chat_id, "text": text[:3500], "parse_mode": "HTML"}
     if keyboard:
         body["reply_markup"] = keyboard
+    elif bottom:
+        body["reply_markup"] = bottom_keyboard()
     await _post(token, "sendMessage", body)
 
 
@@ -81,7 +93,7 @@ class Default(WorkerEntrypoint):
                 )}
                 chat_ids = [x for x in getattr(self.env, "ALLOWED_USER_IDS", "").split(",") if x.strip()]
                 for chat_id in chat_ids:
-                    await _send(token, int(chat_id), format_trade_event(item))
+                    await _send(token, int(chat_id), format_trade_event(item), bottom=True)
                 await self.env.DB.prepare(
                     "UPDATE trade_events SET notified = 1 WHERE id = ?"
                 ).bind(getattr(row, "id")).run()
@@ -154,7 +166,7 @@ class Default(WorkerEntrypoint):
             return Response.json({"ok": True})
 
         message = update.get("message") or {}
-        text = str(message.get("text") or "")
+        text = command_from_text(str(message.get("text") or ""))
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")
 
@@ -177,7 +189,12 @@ class Default(WorkerEntrypoint):
         )
         await self._queue(queued, user_id)
         if chat_id is not None:
-            await _send(token, chat_id, reply, keyboard)
+            want_bottom = not keyboard or text.strip().lower() == "/start"
+            await _send(
+                token, chat_id, reply,
+                None if want_bottom else keyboard,
+                bottom=want_bottom,
+            )
         return Response.json({"ok": True})
 
     async def _queue(self, command: str | None, user_id: object = "") -> None:

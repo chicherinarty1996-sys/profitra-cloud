@@ -101,6 +101,11 @@ def test_bot_formatting_respects_owner_allow_list():
         for row in kb["inline_keyboard"] for b in row
     )
 
+    prompt = formatting.build_ask_prompt("почему нет сделок?", payload)
+    assert "почему нет сделок?" in prompt
+    assert "Never claim that you placed" in formatting.ASK_SYSTEM
+    assert "api_key" not in prompt.lower()
+
     report = formatting.format_trade_event({
         "kind": "CLOSE", "symbol": "XBT/USD", "amount": 0.01,
         "price": 61000, "fee": 0.2, "pnl": 12.5,

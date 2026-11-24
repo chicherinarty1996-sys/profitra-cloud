@@ -31,3 +31,10 @@ CREATE TABLE IF NOT EXISTS trade_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_trade_events_notify ON trade_events(notified, id);
+
+CREATE TABLE IF NOT EXISTS chat_usage (
+  user_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);

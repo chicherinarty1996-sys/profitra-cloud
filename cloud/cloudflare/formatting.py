@@ -253,7 +253,7 @@ def handle_command(
             )
         if not opportunities:
             lines.append("Безопасных возможностей нет — система не торгует просто ради активности.")
-        return "\n".join(lines), None, "scan"
+        return "\n".join(lines), "scan", None
 
     if command == "/strategies":
         items = payload.get("strategies") or []

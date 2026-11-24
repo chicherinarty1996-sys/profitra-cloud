@@ -112,6 +112,11 @@ def test_bot_formatting_respects_owner_allow_list():
     assert "Never claim that you placed" in formatting.ASK_SYSTEM
     assert "api_key" not in prompt.lower()
 
+    scan_reply, scan_cmd, scan_kb = formatting.handle_command("/scanner", payload, allowed=True)
+    assert scan_cmd == "scan"
+    assert scan_kb is None or isinstance(scan_kb, dict)
+    assert "Возможностей" in scan_reply
+
     report = formatting.format_trade_event({
         "kind": "CLOSE", "symbol": "XBT/USD", "amount": 0.01,
         "price": 61000, "fee": 0.2, "pnl": 12.5,

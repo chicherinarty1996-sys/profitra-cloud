@@ -32,12 +32,15 @@ def _allowed(user_id: object, raw_list: str) -> bool:
 
 
 async def _post(token: str, method: str, body: dict) -> None:
-    await fetch(
+    response = await fetch(
         f"https://api.telegram.org/bot{token}/{method}",
         method="POST",
         headers={"content-type": "application/json"},
         body=json.dumps(body),
     )
+    text = await response.text()
+    if '"ok":true' not in text:
+        print(f"telegram {method} failed: {response.status} {text[:200]}")
 
 
 async def _send(
@@ -166,6 +169,8 @@ class Default(WorkerEntrypoint):
             return Response.json({"ok": True})
 
         message = update.get("message") or {}
+        print(f"update chat={message.get('chat', {}).get('id')} user={(message.get('from') or {}).get('id')} "
+              f"text={message.get('text')}")
         text = command_from_text(str(message.get("text") or ""))
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")

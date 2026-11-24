@@ -88,27 +88,31 @@ class Default(WorkerEntrypoint):
                     command, state, allowed=_allowed(user_id, allowed_raw)
                 )
             elif data in ("mode:paper", "mode:live"):
-                queued = "mode_paper" if data == "mode:paper" else "mode_live"
                 command = "/mode"
                 reply, _, keyboard = handle_command(
                     command, state, allowed=_allowed(user_id, allowed_raw)
                 )
-                reply = (
-                    "Запрос на переключение в "
-                    + ("PAPER" if queued == "mode_paper" else "LIVE")
-                    + " принят. Применится в ближайшем цикле, только если пройдены все ворота.\n\n"
-                    + reply
-                )
+                if data == "mode:live" and not (state.get("system/mode") or {}).get("eligibility", {}).get("eligible"):
+                    queued = None
+                    reply = "⛔ Переход в LIVE заблокирован: не все ворота безопасности открыты.\n\n" + reply
+                else:
+                    queued = "mode_paper" if data == "mode:paper" else "mode_live"
+                    reply = (
+                        "Запрос на переключение в "
+                        + ("PAPER" if queued == "mode_paper" else "LIVE")
+                        + " принят. Применится в ближайшем цикле.\n\n" + reply
+                    )
             elif data == "learning:promote":
-                queued = "learning_promote"
                 command = "/mode"
                 reply, _, keyboard = handle_command(
                     command, state, allowed=_allowed(user_id, allowed_raw)
                 )
-                reply = (
-                    "Запрос на перенос уроков в LIVE принят. Будет применён только после "
-                    "открытия всех ворот и подтверждения владельца.\n\n" + reply
-                )
+                if not (state.get("system/mode") or {}).get("eligibility", {}).get("eligible"):
+                    queued = None
+                    reply = "⛔ Перенос уроков в LIVE заблокирован: ворота LIVE закрыты.\n\n" + reply
+                else:
+                    queued = "learning_promote"
+                    reply = "Запрос на перенос уроков в LIVE принят.\n\n" + reply
             else:
                 reply, queued, keyboard = handle_command(
                     "/help", state, allowed=_allowed(user_id, allowed_raw)

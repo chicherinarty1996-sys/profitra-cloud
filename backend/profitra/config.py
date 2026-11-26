@@ -125,7 +125,7 @@ class Settings(BaseSettings):
 
     # Relative-value pairs
     pairs_enabled: bool = True
-    pairs_list: str = "BTC/USD:ETH/USD,ETH/USD:SOL/USD"
+    pairs_list: str = "BTC/USDT:ETH/USDT,ETH/USDT:SOL/USDT"
     pairs_window: int = 48
     pairs_entry_z: float = 2.0
     pairs_exit_z: float = 0.5

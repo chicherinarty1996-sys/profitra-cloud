@@ -24,7 +24,7 @@ VM-based:
 | Database | Neon Free Postgres (1 GB, auto-wake) | Supabase requires manual resume after 7 days; Neon wakes on connect |
 | Bot & read API | Cloudflare Worker + D1 | Free without card, works from RU, no inbound port/TLS needed |
 | Compute limits | 10 ms CPU on Workers | Heavy engine runs in Yandex Functions; Worker only formats/reads state |
-| Market data | Kraken public REST (keyless), Coinbase fallback | Both verified reachable; no paid API |
+| Market data | Bybit public REST V5 (keyless) | Single venue for PAPER prices and LIVE execution; no paid API |
 | News | CoinDesk + Cointelegraph RSS (keyless) | Verified reachable; defusedxml; injection filtered |
 | Frontend | React + TS + Vite + Tailwind + Recharts | Static build served from Cloudflare Pages or locally |
 

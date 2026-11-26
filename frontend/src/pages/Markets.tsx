@@ -26,7 +26,7 @@ export default function Markets() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-slate-100">Markets & Scanner</h1>
-          <p className="text-xs text-muted">Public exchange data (Kraken, with Coinbase fallback)</p>
+          <p className="text-xs text-muted">Public exchange data (Bybit V5)</p>
         </div>
         <button className="btn" onClick={scan} disabled={busy}>{busy ? 'Scanning…' : 'Run scan now'}</button>
       </div>

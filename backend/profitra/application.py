@@ -25,7 +25,6 @@ from profitra.db.base import create_tables, init_engine, session_scope
 from profitra.db.models import Position as PositionRow
 from profitra.db.repositories import StateRepository
 from profitra.exchanges.bybit import BybitPrivateAdapter
-from profitra.exchanges.kraken import KrakenPrivateAdapter
 from profitra.execution.engine import ExecutionEngine
 from profitra.execution.models import OrderIntent
 from profitra.execution.paper import PaperTradingSimulator
@@ -66,7 +65,7 @@ class ProfitRaApplication:
         self.portfolio = PortfolioManager(self.settings, self.bus)
         self.risk = RiskManager(self.settings, self.lifecycle, self.bus)
         self.paper = PaperTradingSimulator(settings=self.settings)
-        self.exchange: KrakenPrivateAdapter | BybitPrivateAdapter | None = None
+        self.exchange: BybitPrivateAdapter | None = None
         self.execution = ExecutionEngine(
             self.risk, self.portfolio, self.bus, self.settings, self.paper, self.exchange
         )
@@ -96,14 +95,11 @@ class ProfitRaApplication:
             # read from the environment and must be trade-only, never withdraw.
             eligibility = await self.lifecycle.live_eligibility()
             if eligibility["eligible"]:
-                if self.settings.exchange_private == "bybit":
-                    self.exchange = BybitPrivateAdapter(
-                        enabled=True, testnet=self.settings.bybit_testnet,
-                        bridge_url=self.settings.bybit_bridge_url,
-                        bridge_token=self.settings.bybit_bridge_token,
-                    )
-                else:
-                    self.exchange = KrakenPrivateAdapter(enabled=True)
+                self.exchange = BybitPrivateAdapter(
+                    enabled=True, testnet=self.settings.bybit_testnet,
+                    bridge_url=self.settings.bybit_bridge_url,
+                    bridge_token=self.settings.bybit_bridge_token,
+                )
                 self.execution.exchange = self.exchange
                 logger.warning("LIVE adapter enabled by owner approval", extra={
                     "exchange": self.settings.exchange_private,

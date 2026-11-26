@@ -1,7 +1,7 @@
 """Market data providers.
 
-All endpoints used here are public and keyless. Kraken is the primary source;
-Coinbase Exchange is a free fallback if Kraken is unavailable. Provider
+All endpoints used here are public and keyless. Bybit is the single active
+source; legacy Kraken helpers remain for local experiments only. Provider
 selection is recorded so every stored price can be traced to its origin.
 """
 
@@ -227,99 +227,6 @@ class KrakenPublicProvider:
             await self._client.aclose()
 
 
-class CoinbasePublicProvider:
-    """Keyless public fallback. Symbol convention: XBT/USD -> XBT-USD."""
-
-    name = "coinbase"
-    BASE = "https://api.exchange.coinbase.com/products"
-
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
-        self._cache = _TTLCache()
-
-    @staticmethod
-    def _product(symbol: str) -> str:
-        return symbol.replace("/", "-").upper()
-
-    async def _get(self, path: str, params: dict[str, Any] | None = None, *, ttl: float = 5.0) -> Any:
-        key = (path, tuple(sorted((params or {}).items())))
-        cached = self._cache.get(key, ttl)
-        if cached is not None:
-            return cached
-        try:
-            response = await self._client.get(f"{self.BASE}/{path}", params=params)
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise ProviderUnavailableError(f"Coinbase request failed: {exc.__class__.__name__}") from exc
-        result = response.json()
-        self._cache.put(key, result)
-        return result
-
-    async def get_ticker(self, symbol: str) -> Ticker:
-        data = await self._get(f"{self._product(symbol)}/ticker")
-        last = safe_float(data.get("price"))
-        ts_raw = data.get("time")
-        try:
-            ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
-        except ValueError:
-            ts = datetime.now(UTC)
-        return Ticker(
-            symbol=symbol, last=last, bid=safe_float(data.get("bid")), ask=safe_float(data.get("ask")),
-            volume_24h=safe_float(data.get("volume_24h") or data.get("volume")),
-            change_pct=0.0, ts=ts, source=self.name,
-        )
-
-    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
-        """Fetch tickers concurrently — sequential calls make the cycle too slow."""
-        out: list[Ticker] = []
-        semaphore = asyncio.Semaphore(10)
-
-        async def one(symbol: str) -> None:
-            async with semaphore:
-                try:
-                    out.append(await self.get_ticker(symbol))
-                except Exception as exc:  # noqa: BLE001 - skip unsupported products
-                    logger.debug("coinbase ticker skipped", extra={
-                        "symbol": symbol, "error": str(exc)[:100],
-                    })
-
-        await asyncio.gather(*(one(symbol) for symbol in symbols[:60]))
-        return out
-
-    async def list_instruments(self) -> list[dict[str, Any]]:
-        products = await self._get("", {}, ttl=3600.0)
-        out: list[dict[str, Any]] = []
-        for item in products:
-            if item.get("status") != "online":
-                continue
-            symbol = f"{item.get('base_currency')}/{item.get('quote_currency')}"
-            out.append({
-                "exchange": self.name, "symbol": symbol,
-                "base": item.get("base_currency", ""), "quote": item.get("quote_currency", ""),
-                "status": "online", "min_order_size": safe_float(item.get("base_min_size")),
-                "price_precision": 8, "amount_precision": 8, "fee_pct": 0.6, "meta": {},
-            })
-        return out
-
-    async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
-        granularity = interval_minutes * 60
-        raw = await self._get(f"{self._product(symbol)}/candles", {"granularity": granularity}, ttl=30.0)
-        candles = [
-            Candle(
-                open_time=datetime.fromtimestamp(int(row[0]), tz=UTC),
-                low=safe_float(row[1]), high=safe_float(row[2]), open=safe_float(row[3]),
-                close=safe_float(row[4]), volume=safe_float(row[5]),
-            )
-            for row in raw
-        ]
-        return sorted(candles, key=lambda c: c.open_time)[-limit:]
-
-    async def close(self) -> None:
-        if self._owns_client:
-            await self._client.aclose()
-
-
 class MarketDataAggregator:
     """Primary/fallback router with a single public interface."""
 
@@ -333,14 +240,9 @@ class MarketDataAggregator:
         if primary is None:
             from profitra.market.bybit_provider import BybitPublicProvider
 
-            if self.settings.exchange_public == "bybit":
-                primary = BybitPublicProvider(self.settings)
-            elif self.settings.exchange_public == "coinbase":
-                primary = CoinbasePublicProvider()
-            else:
-                primary = KrakenPublicProvider(self.settings)
+            primary = BybitPublicProvider(self.settings)
         self.primary = primary
-        self.fallback = fallback or CoinbasePublicProvider()
+        self.fallback = fallback or primary
         self.active_source = self.primary.name
 
     async def get_ticker(self, symbol: str) -> Ticker:

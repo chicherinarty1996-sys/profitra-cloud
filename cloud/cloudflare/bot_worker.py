@@ -69,6 +69,19 @@ class Default(WorkerEntrypoint):
         if path.startswith("/telegram/"):
             return await self._telegram(request, path.rsplit("/", 1)[-1])
 
+        if path.startswith("/proxy/bybit/"):
+            target = path[len("/proxy/bybit/"):]
+            if target not in ("tickers", "kline", "instruments-info"):
+                return Response("Forbidden", status=403)
+            query = urlparse(str(request.url)).query
+            response = await fetch(
+                f"https://api.bybit.com/v5/market/{target}" + (f"?{query}" if query else "")
+            )
+            return Response(await response.text(), headers={
+                "content-type": "application/json",
+                "Access-Control-Allow-Origin": "*",
+            })
+
         if path == "/cron":
             if request.headers.get("x-profitra-token") != getattr(self.env, "READ_TOKEN", ""):
                 return Response("Unauthorized", status=401)

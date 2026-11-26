@@ -23,11 +23,13 @@ _INTERVALS = {1: "1", 3: "3", 5: "5", 15: "15", 30: "30", 60: "60",
 class BybitPublicProvider:
     name = "bybit"
     BASE = "https://api.bybit.com/v5/market"
+    PROXY_BASE = "https://profitra-bot.chicherinarty1996.workers.dev/proxy/bybit"
 
     def __init__(self, settings: Settings | None = None, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings or get_settings()
         self._cache = _TTLCache()
         self._bucket = TokenBucket(max(self.settings.kraken_requests_per_minute, 20))
+        self.base = self.settings.bybit_public_proxy or self.BASE
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
 
@@ -40,7 +42,7 @@ class BybitPublicProvider:
         async def call() -> dict[str, Any]:
             await self._bucket.acquire()
             try:
-                response = await self._client.get(f"{self.BASE}/{path}", params=params)
+                response = await self._client.get(f"{self.base}/{path}", params=params)
                 response.raise_for_status()
             except httpx.HTTPError as exc:
                 raise ProviderUnavailableError(f"Bybit request failed: {exc.__class__.__name__}") from exc

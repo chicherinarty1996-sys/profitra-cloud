@@ -37,6 +37,7 @@ jobs:
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}
           PROFITRA_EXCHANGE_PUBLIC: 'bybit'
+          PROFITRA_BYBIT_PROXY: 'https://profitra-bot.chicherinarty1996.workers.dev/proxy/bybit'
           PROFITRA_EXCHANGE_PRIVATE: 'bybit'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
           PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}

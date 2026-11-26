@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     bybit_api_key: str = ""
     bybit_api_secret: str = ""
     bybit_category: str = "spot"
+    bybit_public_proxy: str = ""
 
     # Market data
     kraken_enabled: bool = True

@@ -69,7 +69,7 @@ def _iam_token(key_path: Path) -> str:
             "exp": now + 360,
         },
         key["private_key"],
-        algorithm="RS256",
+        algorithm="PS256",
         headers={"kid": key["id"]},
     )
     response = httpx.post(IAM_API, json={"jwt": signed}, timeout=30)
@@ -174,14 +174,15 @@ def check(client: httpx.Client, function_id: str, bridge_token: str) -> None:
     }, timeout=60)
     response.raise_for_status()
     result = response.json()
-    print("relay_status", result.get("statusCode"))
-    body = result.get("body") or ""
-    try:
-        inner = json.loads(body)
-    except ValueError:
-        inner = {}
-    print("bybit_status", inner.get("status_code"))
-    print("bybit_retCode", (inner.get("text") or "")[:80])
+    print("relay_status", response.status_code)
+    body = result.get("body")
+    if isinstance(body, str):
+        try:
+            result = json.loads(body)
+        except ValueError:
+            pass
+    print("bybit_status", result.get("status_code") or result.get("statusCode"))
+    print("bybit_response", (result.get("text") or "")[:80])
 
 
 def main() -> None:

@@ -34,6 +34,7 @@ jobs:
         continue-on-error: true
         working-directory: backend
         env:
+          PYTHONPATH: '.'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
           PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}
           PROFITRA_BYBIT_API_SECRET: ${{ secrets.PROFITRA_BYBIT_API_SECRET }}

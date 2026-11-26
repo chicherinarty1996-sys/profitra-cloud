@@ -100,6 +100,8 @@ class ProfitRaApplication:
                 if self.settings.exchange_private == "bybit":
                     self.exchange = BybitPrivateAdapter(
                         enabled=True, testnet=self.settings.bybit_testnet,
+                        bridge_url=self.settings.bybit_bridge_url,
+                        bridge_token=self.settings.bybit_bridge_token,
                     )
                 else:
                     self.exchange = KrakenPrivateAdapter(enabled=True)

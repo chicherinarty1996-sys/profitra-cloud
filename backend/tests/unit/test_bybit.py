@@ -93,3 +93,38 @@ async def test_private_adapter_orders_are_trade_only():
     assert balances["USDT"] == 125.5
     assert all("withdraw" not in path.lower() for path in calls)
     await adapter.close()
+
+
+async def test_private_adapter_routes_signed_requests_through_bridge():
+    relayed: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/relay"
+        payload = json.loads(request.content)
+        relayed.append(payload)
+        assert payload["token"] == "bridge-token"
+        if "/wallet-balance?" in payload["url"]:
+            assert payload["headers"]["X-BAPI-API-KEY"] == "key"
+            assert payload["headers"]["X-BAPI-SIGN"]
+            inner = {
+                "retCode": 0,
+                "result": {"list": [{"coin": [{"coin": "USDT", "walletBalance": "7.25"}]}]},
+            }
+        else:
+            inner = {"retCode": 0, "result": {"timeNano": "1795719449000000000"}}
+        return httpx.Response(200, json={
+            "statusCode": 200,
+            "body": json.dumps({"status_code": 200, "text": json.dumps(inner)}),
+        })
+
+    adapter = BybitPrivateAdapter(
+        api_key="key", api_secret="secret", enabled=True, testnet=True,
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        bridge_url="https://relay.example/relay", bridge_token="bridge-token",
+    )
+    balances = await adapter.balances()
+    assert balances["USDT"] == 7.25
+    assert any("/wallet-balance?" in item["url"] for item in relayed)
+    assert any(item["url"].endswith("/market/time") for item in relayed)
+    assert all(item["method"] == "GET" for item in relayed)
+    await adapter.close()

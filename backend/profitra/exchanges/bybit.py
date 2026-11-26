@@ -37,6 +37,8 @@ class BybitPrivateAdapter:
         enabled: bool = False,
         testnet: bool = False,
         client: httpx.AsyncClient | None = None,
+        bridge_url: str | None = None,
+        bridge_token: str | None = None,
     ) -> None:
         self._key = api_key or os.getenv("PROFITRA_BYBIT_API_KEY", "")
         self._secret = api_secret or os.getenv("PROFITRA_BYBIT_API_SECRET", "")
@@ -44,20 +46,72 @@ class BybitPrivateAdapter:
         self.testnet = testnet
         self.base = self.TESTNET if testnet else self.MAINNET
         self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(20.0))
+        self._bridge_url = (
+            bridge_url if bridge_url is not None
+            else os.getenv("PROFITRA_BYBIT_BRIDGE_URL", "")
+        ).rstrip("/")
+        self._bridge_token = (
+            bridge_token if bridge_token is not None
+            else os.getenv("PROFITRA_BYBIT_BRIDGE_TOKEN", "")
+        )
         self._orders: dict[str, dict[str, Any]] = {}
         self._time_offset_ms = 0
         self._time_synced = False
+
+    async def _send(
+        self, method: str, url: str, headers: dict[str, str], body: str | None,
+    ) -> tuple[int, str]:
+        """Send a request directly or through the RF-region relay.
+
+        Signing stays in this process: the relay only forwards the already
+        signed request from a non-blocked IP and never holds the API secret.
+        """
+        if self._bridge_url:
+            if not self._bridge_token:
+                raise OrderError("Bybit bridge token is not configured")
+            try:
+                response = await self._client.post(
+                    self._bridge_url,
+                    json={
+                        "token": self._bridge_token,
+                        "method": method,
+                        "url": url,
+                        "headers": headers,
+                        "body": body,
+                    },
+                )
+                payload = response.json()
+                inner = payload
+                if isinstance(payload.get("body"), str):
+                    try:
+                        inner = json.loads(payload["body"])
+                    except ValueError:
+                        inner = {}
+                status = int(inner.get("status_code", payload.get("statusCode", 502)))
+                return status, str(inner.get("text", ""))
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                raise OrderError(
+                    f"Bybit bridge request failed: {exc.__class__.__name__}"
+                ) from exc
+        try:
+            response = await self._client.request(
+                method, url, headers=headers, content=body,
+            )
+        except httpx.HTTPError as exc:
+            raise OrderError(f"Bybit request failed: {exc.__class__.__name__}") from exc
+        return response.status_code, response.text
 
     async def _sync_time(self) -> None:
         if self._time_synced:
             return
         try:
-            response = await self._client.get(f"{self.base}/v5/market/time")
-            payload = response.json()
-            server_ms = int((payload.get("result") or {}).get("timeNano", 0)) // 1_000_000
-            if server_ms:
-                self._time_offset_ms = server_ms - int(time.time() * 1000)
+            status, text = await self._send("GET", f"{self.base}/v5/market/time", {}, None)
+            if status == 200:
+                payload = json.loads(text)
+                server_ms = int((payload.get("result") or {}).get("timeNano", 0)) // 1_000_000
+                if server_ms:
+                    self._time_offset_ms = server_ms - int(time.time() * 1000)
         except Exception as exc:  # noqa: BLE001 - fall back to local clock
             logger.debug("Bybit time sync failed", extra={"error": str(exc)[:100]})
         finally:
@@ -87,16 +141,17 @@ class BybitPrivateAdapter:
         query = urlencode(params) if params else ""
         body_text = json.dumps(body, separators=(",", ":")) if body else ""
         url = f"{self.base}{path}" + (f"?{query}" if query else "")
+        status, text = await self._send(
+            method, url, self._sign(query, body_text), body_text or None,
+        )
+        if status >= 400:
+            raise OrderError(f"Bybit request failed: HTTP {status} {text[:120]}")
         try:
-            response = await self._client.request(
-                method, url,
-                headers=self._sign(query, body_text),
-                content=body_text if body_text else None,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except httpx.HTTPError as exc:
-            raise OrderError(f"Bybit request failed: {exc.__class__.__name__}") from exc
+            payload = json.loads(text)
+        except ValueError as exc:
+            raise OrderError(
+                f"Bybit returned non-JSON ({status}): {text[:160]}"
+            ) from exc
         if int(payload.get("retCode", -1)) != 0:
             raise OrderError(f"Bybit API error: {str(payload.get('retMsg'))[:200]}")
         return dict(payload.get("result") or {})

@@ -1,0 +1,61 @@
+# Bybit relay (Yandex Cloud Functions)
+
+GitHub Actions runners are US-based and Bybit blocks US egress at the CDN, so
+signed Bybit requests are relayed through a function running in a Russian
+region. Signing still happens in the bot process; this function never receives
+the Bybit API secret and forwards only to Bybit V5 hosts.
+
+## Cost
+
+Yandex Cloud Functions free tier, every month: 1 000 000 invocations and
+10 GB×hours. This relay is called only in LIVE, a few times per cycle, so it
+stays free. A billing account is required, but a bank card is **not**: choose
+"пополнение вручную" when creating the account (status `PAY_OR_BIND` permits
+free resources).
+
+## Deploy
+
+1. Create a Yandex ID and a billing account in Yandex Cloud, then a folder.
+2. Obtain an OAuth token for the Yandex account and store it locally:
+
+   ```
+   .secrets/yc.env
+   YC_OAUTH_TOKEN=<oauth token>
+   ```
+
+   Optionally set `YC_FOLDER_ID=<folder id>` if the account has several folders.
+
+3. From the repository root, using the backend virtualenv (it has `httpx`):
+
+   ```
+   python cloud/yandex/deploy_bridge.py deploy
+   ```
+
+   The script creates the function, makes it publicly invokable (protected by a
+   shared token), deploys the code, generates `.secrets/bridge.env` with a
+   random relay token if needed, and prints the function ID and invoke URL.
+   Secrets are never printed.
+
+4. Put the values into GitHub (the token from `.secrets/bridge.env`):
+
+   - Repository **Variable** `PROFITRA_BYBIT_BRIDGE_URL` = printed invoke URL
+   - Repository **Secret** `PROFITRA_BYBIT_BRIDGE_TOKEN` = relay token
+
+5. Test the relay from anywhere:
+
+   ```
+   YC_FUNCTION_ID=<printed id> python cloud/yandex/deploy_bridge.py check
+   ```
+
+   It performs a read-only call to `GET /v5/market/time` through the relay and
+   prints the upstream status. No orders are placed.
+
+## Security notes
+
+- The function allowlists `api.bybit.com` and `api-testnet.bybit.com` only,
+  paths must start with `/v5/`, and methods are limited to GET/POST.
+- Only Bybit signature headers are forwarded; hop-by-hop headers are dropped.
+- The shared token is compared with `hmac.compare_digest`.
+- The Bybit key used to sign requests must remain Spot read/write with
+  withdrawal disabled. Even if the relay were compromised, it cannot withdraw
+  funds and replayed signatures expire in 5 seconds.

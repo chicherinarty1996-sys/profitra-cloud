@@ -99,7 +99,7 @@ def _wait(client: httpx.Client, operation: dict) -> dict:
         if operation.get("error"):
             raise SystemExit(f"Yandex API error: {operation['error']}")
         return operation
-    for _ in range(90):
+    for _ in range(60):
         current = client.get(
             f"https://operation.api.cloud.yandex.net/operations/{operation_id}"
         ).json()
@@ -108,7 +108,7 @@ def _wait(client: httpx.Client, operation: dict) -> dict:
                 raise SystemExit(f"Yandex operation failed: {current['error']}")
             return current
         time.sleep(2)
-    raise SystemExit("Timed out waiting for Yandex operation")
+    raise SystemExit(f"Timed out waiting for Yandex operation {operation_id}")
 
 
 def _package() -> str:

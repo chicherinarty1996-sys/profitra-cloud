@@ -135,6 +135,7 @@ def main() -> None:
         function_id = str(_wait(client, created).get("response", {}).get("id", ""))
         if not function_id:
             raise SystemExit("Could not create function")
+    print("function ready", function_id, flush=True)
 
     sa_id = _service_account_id()
     _wait(client, client.post(
@@ -144,6 +145,7 @@ def main() -> None:
             "subject": {"id": sa_id, "type": "serviceAccount"},
         }]},
     ).json())
+    print("access bindings ready", flush=True)
 
     version = client.post(
         f"{FUNCTIONS_API}/versions",
@@ -158,7 +160,9 @@ def main() -> None:
         },
         timeout=180,
     ).json()
+    print("version submitted", version.get("id"), flush=True)
     _wait(client, version)
+    print("version ready", flush=True)
 
     if command == "no-timer":
         print("function_id", function_id)

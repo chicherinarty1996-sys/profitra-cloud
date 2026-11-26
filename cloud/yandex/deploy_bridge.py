@@ -1,10 +1,14 @@
 """Deploy the Bybit relay to Yandex Cloud Functions via REST (no `yc` CLI).
 
-Usage (from the repository root, backend venv with httpx installed):
+Usage (from the repository root, backend venv with httpx and pyjwt installed):
     python cloud/yandex/deploy_bridge.py deploy
 
-Credentials are read from .secrets/yc.env (YC_OAUTH_TOKEN=...) and the relay
-shared secret from .secrets/bridge.env. Neither value is ever printed.
+Credentials come from .secrets/yc-key.json (service account authorized key) or
+YC_IAM_TOKEN in .secrets/yc.env. The relay shared secret lives in
+.secrets/bridge.env. Neither value is ever printed.
+
+New Yandex ID OAuth tokens are not accepted by the IAM API since 2026-06-01,
+so a service account authorized key is used instead.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import zipfile
 from pathlib import Path
 
 import httpx
+import jwt
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(__file__).resolve().parent / "bybit_bridge"
@@ -49,8 +54,25 @@ def _require(value: str, message: str) -> str:
     return value
 
 
-def _iam_token(oauth: str) -> str:
-    response = httpx.post(IAM_API, json={"yandexPassportOauthToken": oauth}, timeout=30)
+def _iam_token(key_path: Path) -> str:
+    """Exchange a service account authorized key for a short-lived IAM token."""
+    _require(str(key_path), "Set YC_KEY_FILE to the service account key path")
+    if not key_path.exists():
+        raise SystemExit(f"Service account key not found: {key_path}")
+    key = json.loads(key_path.read_text(encoding="utf-8"))
+    now = int(time.time())
+    signed = jwt.encode(
+        {
+            "aud": "https://iam.api.cloud.yandex.net/iam/v1/tokens",
+            "iss": key["service_account_id"],
+            "iat": now,
+            "exp": now + 360,
+        },
+        key["private_key"],
+        algorithm="RS256",
+        headers={"kid": key["id"]},
+    )
+    response = httpx.post(IAM_API, json={"jwt": signed}, timeout=30)
     response.raise_for_status()
     return str(response.json()["iamToken"])
 
@@ -164,10 +186,10 @@ def check(client: httpx.Client, function_id: str, bridge_token: str) -> None:
 
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "deploy"
-    oauth = _require(
-        _read_secret("YC_OAUTH_TOKEN", "yc.env"),
-        "Put YC_OAUTH_TOKEN=... into .secrets/yc.env",
-    )
+    iam_token = _read_secret("YC_IAM_TOKEN", "yc.env")
+    key_path = Path(os.getenv("YC_KEY_FILE", "").strip() or str(SECRETS / "yc-key.json"))
+    if not iam_token:
+        iam_token = _iam_token(key_path)
     bridge_token = _read_secret("PROFITRA_BYBIT_BRIDGE_TOKEN", "bridge.env")
     if not bridge_token:
         bridge_token = secrets.token_urlsafe(32)
@@ -176,7 +198,7 @@ def main() -> None:
             f"PROFITRA_BYBIT_BRIDGE_TOKEN={bridge_token}\n", encoding="utf-8"
         )
         print("generated new relay token in .secrets/bridge.env")
-    client = httpx.Client(headers={"Authorization": f"Bearer {_iam_token(oauth)}"}, timeout=60)
+    client = httpx.Client(headers={"Authorization": f"Bearer {iam_token}"}, timeout=60)
     if command == "check":
         function_id = _require(
             os.getenv("YC_FUNCTION_ID", "").strip(),

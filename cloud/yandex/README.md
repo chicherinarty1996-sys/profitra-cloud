@@ -16,18 +16,16 @@ free resources).
 ## Deploy
 
 1. Create a Yandex ID and a billing account in Yandex Cloud, then a folder.
-2. Obtain an OAuth token for the Yandex account and store it locally:
+2. In that folder create a service account `profitra-deployer` with roles
+   `functions.admin` and `resource-manager.viewer`. Create an **authorized
+   key** for it and save the downloaded JSON as `.secrets/yc-key.json`.
+   New Yandex ID OAuth tokens are no longer accepted by the IAM API, so an
+   authorized key is required. Optionally set `YC_FOLDER_ID` in
+   `.secrets/yc.env` if the account has several folders.
+3. From the repository root, using the backend virtualenv:
 
    ```
-   .secrets/yc.env
-   YC_OAUTH_TOKEN=<oauth token>
-   ```
-
-   Optionally set `YC_FOLDER_ID=<folder id>` if the account has several folders.
-
-3. From the repository root, using the backend virtualenv (it has `httpx`):
-
-   ```
+   pip install httpx "pyjwt[crypto]"
    python cloud/yandex/deploy_bridge.py deploy
    ```
 

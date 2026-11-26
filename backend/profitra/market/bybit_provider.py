@@ -44,6 +44,11 @@ class BybitPublicProvider:
             try:
                 response = await self._client.get(f"{self.base}/{path}", params=params)
                 response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise ProviderUnavailableError(
+                    f"Bybit request failed: HTTP {exc.response.status_code} "
+                    f"{exc.response.text[:120]}"
+                ) from exc
             except httpx.HTTPError as exc:
                 raise ProviderUnavailableError(f"Bybit request failed: {exc.__class__.__name__}") from exc
             body = response.json()

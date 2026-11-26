@@ -388,7 +388,7 @@ class ProfitRaApplication:
             instrument = await self._instrument(symbol)
             sized = atr_position_size(
                 equity=state.total_equity, cash=state.cash,
-                risk_amount=self.risk.limits.adaptive_risk_amount(state.total_equity, regime) * 0.85,
+                risk_amount=self.risk.limits.adaptive_risk_amount(state.total_equity, regime) * 0.70,
                 price=ticker.last, atr=atr_value,
                 stop_mult=self.settings.atr_stop_mult, target_mult=self.settings.atr_target_mult,
                 max_position=self.risk.limits.adaptive_position(state.total_equity, regime),
@@ -495,7 +495,7 @@ class ProfitRaApplication:
         instrument = await self._instrument(opportunity.symbol)
         state = await self.portfolio.state(prices)
         equity = state.total_equity
-        risk_budget = self.risk.limits.adaptive_risk_amount(equity, regime) * 0.85
+        risk_budget = self.risk.limits.adaptive_risk_amount(equity, regime) * 0.70
         max_position = self.risk.limits.adaptive_position(equity, regime)
         sized = atr_position_size(
             equity=equity, cash=state.cash, risk_amount=risk_budget,

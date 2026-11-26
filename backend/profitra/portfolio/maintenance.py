@@ -9,8 +9,7 @@ from sqlalchemy import delete
 from profitra.config import Settings, get_settings
 from profitra.db.base import session_scope
 from profitra.db.models import (
-    AIActivity,
-    AIDecision,
+    ActivityLog,
     LearningLesson,
     PaperOrder,
     PortfolioSnapshot,
@@ -23,7 +22,7 @@ from profitra.learning.learner import DEFAULT_PARAMS
 
 RESET_MODELS = (
     Position, Trade, PaperOrder, PortfolioSnapshot,
-    RiskEvent, AIDecision, AIActivity, LearningLesson,
+    RiskEvent, ActivityLog, LearningLesson,
 )
 
 

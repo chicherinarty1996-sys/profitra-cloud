@@ -16,7 +16,7 @@ export default function Risk() {
       <ErrorBox error={error} onRetry={reload} />
       <div>
         <h1 className="text-xl font-semibold text-slate-100">Risk Management</h1>
-        <p className="text-xs text-muted">Independent module · limits are immutable at runtime and cannot be changed by AI, API or Telegram</p>
+        <p className="text-xs text-muted">Independent module · limits are immutable at runtime and cannot be changed via API or Telegram</p>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">

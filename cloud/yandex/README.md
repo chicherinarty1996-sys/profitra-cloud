@@ -15,9 +15,7 @@ disabled, so no Actions minutes are consumed.
 
 At 10-minute intervals the function runs at 128 MB in ~17–45 seconds. Observed
 billing after all test invocations was 0.00169 ₽ per 30 days, i.e. effectively
-free. LLM providers are unreachable from the Russian function, so the deployed
-version uses the deterministic AI fallback (`PROFITRA_LLM_PROVIDER_ORDER=none`);
-this keeps the cycle fast and avoids 20-second provider timeouts.
+free. All analysis is deterministic; no LLM provider is contacted.
 
 ## Relay cost
 

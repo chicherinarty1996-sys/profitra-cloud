@@ -67,14 +67,6 @@ class OrderError(ProfitRaError):
     code = "ORDER_ERROR"
 
 
-class LLMUnavailableError(ProfitRaError):
-    code = "LLM_UNAVAILABLE"
-
-
-class LLMBudgetExceededError(LLMUnavailableError):
-    code = "LLM_BUDGET_EXCEEDED"
-
-
 class SafetyError(ProfitRaError):
     """External content tried to alter instructions/settings — prompt injection."""
 

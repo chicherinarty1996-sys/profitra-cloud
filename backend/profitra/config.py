@@ -29,12 +29,6 @@ class TradingMode(StrEnum):
     LIVE = "LIVE"
 
 
-class LLMProviderName(StrEnum):
-    GROQ = "groq"
-    GEMINI = "gemini"
-    OPENROUTER = "openrouter"
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PROFITRA_",
@@ -90,20 +84,6 @@ class Settings(BaseSettings):
     max_opportunities_per_cycle: int = 8
     market_scan_interval_seconds: int = 300
     kraken_requests_per_minute: int = 20
-
-    # Cloud LLM
-    llm_provider: LLMProviderName = LLMProviderName.GROQ
-    llm_provider_order: str = "groq,gemini,openrouter"
-    llm_model: str = "openai/gpt-oss-120b"
-    gemini_model: str = "gemini-3.8-flash"
-    openrouter_model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
-    groq_api_key: str = ""
-    gemini_api_key: str = ""
-    openrouter_api_key: str = ""
-    llm_daily_token_budget: int = 200_000
-    llm_daily_request_budget: int = 200
-    llm_timeout_seconds: int = 20
-    llm_cache_ttl_seconds: int = 3600
 
     # News
     news_enabled: bool = True
@@ -182,8 +162,6 @@ class Settings(BaseSettings):
             raise ValueError("risk_daily_loss_pct outside safe range (0, 10]")
         if self.risk_max_drawdown_pct <= 0 or self.risk_max_drawdown_pct > 50:
             raise ValueError("risk_max_drawdown_pct outside safe range (0, 50]")
-        if self.llm_daily_token_budget < 0 or self.llm_daily_request_budget < 0:
-            raise ValueError("LLM budgets cannot be negative")
         return self
 
     @property
@@ -225,8 +203,6 @@ class Settings(BaseSettings):
             "exchange_public": self.exchange_public,
             "exchange_private": self.exchange_private,
             "bybit_testnet": self.bybit_testnet,
-            "llm_provider": self.llm_provider.value,
-            "llm_model": self.llm_model,
             "risk_limits": {
                 "risk_per_trade_pct": self.risk_per_trade_pct,
                 "risk_daily_loss_pct": self.risk_daily_loss_pct,

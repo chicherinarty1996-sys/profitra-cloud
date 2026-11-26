@@ -6,14 +6,12 @@ import asyncio
 import os
 import time
 from dataclasses import asdict
-from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import pandas as pd
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from profitra.ai.core import AICore
 from profitra.auditor.auditor import PerformanceAuditor
 from profitra.backtesting.engine import BacktestConfig, Backtester
 from profitra.config import Settings, get_settings
@@ -59,7 +57,6 @@ class ProfitRaApplication:
         self.analyst = MarketAnalyst()
         self.scanner = MarketScanner(self.data, self.analyst, self.bus, self.settings)
         self.news = NewsAnalyst(source=RSSNewsSource(self.settings), bus=self.bus, settings=self.settings)
-        self.ai = AICore(self.settings, self.bus)
         self.registry = StrategyRegistry()
         self.strategies = StrategyEngine(self.registry, self.bus)
         self.pairs = PairAnalyzer(self.settings)
@@ -223,7 +220,6 @@ class ProfitRaApplication:
                 "active_source": self.data.active_source,
                 "last_results": [o.as_dict() for o in self.scanner.last_results],
             },
-            "ai": self.ai.stats(),
             "learning": {
                 "status": (await self.learner.current()).status,
                 "mode": self.settings.trading_mode.value,
@@ -456,17 +452,10 @@ class ProfitRaApplication:
         if opportunity.direction == "SHORT":
             # Spot-only: SHORT is an exit signal, never a new short position.
             return
-        context = {
-            "symbol": opportunity.symbol,
-            "analysis": opportunity.analysis.as_dict(),
-            "ticker": opportunity.ticker.as_dict(),
-            "news": [n for n in self.news.last_items
-                     if any(k in (n.get("title") or "").lower()
-                            for k in opportunity.symbol.lower().replace("/", " ").split())][:3],
-            "portfolio": (await self.portfolio.state(prices)).as_dict(),
-            "timestamp": datetime.now(UTC).isoformat(),
-        }
-        hypothesis = await self.ai.form_hypothesis(context)
+        analysis = opportunity.analysis.as_dict()
+        score = float(analysis.get("score", 0) or 0)
+        confidence = min(float(analysis.get("confidence", 0) or 0), 0.95)
+        direction = "LONG" if score > 0 else "SHORT" if score < 0 else "WAIT"
         learned = await self.learner.current()
         effective_mode = await self.lifecycle.effective_mode()
         use_paper_params = (
@@ -481,9 +470,9 @@ class ProfitRaApplication:
         if use_paper_params:
             min_confidence = max(min_confidence, self.settings.paper_min_confidence)
         max_spread = float(params.get("max_spread_pct", 1.0))
-        if hypothesis.confidence < min_confidence:
+        if confidence < min_confidence:
             logger.info("skipped by learned confidence rule", extra={
-                "symbol": opportunity.symbol, "confidence": hypothesis.confidence,
+                "symbol": opportunity.symbol, "confidence": confidence,
             })
             return
         if opportunity.ticker.spread_pct > max_spread:
@@ -501,7 +490,7 @@ class ProfitRaApplication:
         regime = self.risk.limits.regime(float(atr_pct))
         proposals = await self.strategies.propose(
             opportunity.symbol, candles,
-            ai_direction=hypothesis.direction,
+            direction=direction,
             min_consensus=(
                 self.settings.paper_consensus_min if use_paper_params else 0.45
             ),
@@ -509,8 +498,8 @@ class ProfitRaApplication:
         if (
             not any(p.side == "BUY" for p in proposals)
             and use_paper_params
-            and hypothesis.direction != "SHORT"
-            and hypothesis.confidence >= self.settings.paper_min_confidence
+            and direction != "SHORT"
+            and confidence >= self.settings.paper_min_confidence
         ):
             # Exploratory entry when strategies are all HOLD (PAPER, or LIVE
             # with the owner's live_use_paper_params flag).
@@ -526,11 +515,11 @@ class ProfitRaApplication:
         result["proposals"] += len(proposals)
         if not proposals:
             return
-        wanted_side = {"LONG": "BUY", "SHORT": "SELL"}.get(hypothesis.direction, hypothesis.direction)
+        wanted_side = {"LONG": "BUY", "SHORT": "SELL"}.get(direction, direction)
         matching = [p for p in proposals if p.side == wanted_side]
         proposal = matching[0] if matching else proposals[0]
-        if hypothesis.direction != "WAIT" and proposal.side != wanted_side:
-            logger.info("AI hypothesis disagrees with strategy consensus; skipping",
+        if direction != "WAIT" and proposal.side != wanted_side:
+            logger.info("Signal direction disagrees with strategy consensus; skipping",
                         extra={"symbol": opportunity.symbol})
             return
         instrument = await self._instrument(opportunity.symbol)
@@ -562,10 +551,10 @@ class ProfitRaApplication:
             meta={
                 "atr": atr_value, "atr_pct": atr_pct, "atr_regime": regime,
                 "atr_stop": sized.stop_price, "atr_target": sized.take_profit,
-                "confidence": hypothesis.confidence,
+                "confidence": confidence,
                 "score": opportunity.analysis.score,
                 "spread_pct": opportunity.ticker.spread_pct,
-                "ai_direction": hypothesis.direction,
+                "direction": direction,
                 "exploratory": proposal.strategies == ("quant_exploration",),
                 "grid_id": uuid4().hex if self.settings.grid_enabled else "",
                 "tranche": 0,

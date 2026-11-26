@@ -50,7 +50,7 @@ export default function Learning() {
       <Card title="Текущие настройки PAPER" subtitle="Автоматически выводятся из уроков">
         <dl className="space-y-2 text-sm">
           <div className="flex justify-between">
-            <dt className="text-muted">Минимальная уверенность ИИ</dt>
+            <dt className="text-muted">Минимальная уверенность сигнала</dt>
             <dd className="font-mono">{fmt(report?.params?.min_confidence ?? 0.3, 2)}</dd>
           </div>
           <div className="flex justify-between">

@@ -25,10 +25,10 @@ class StrategyEngine:
         symbol: str,
         candles: list[Candle],
         *,
-        ai_direction: str | None = None,
+        direction: str | None = None,
         min_consensus: float = 0.45,
     ) -> list[TradeProposal]:
-        """Require multi-strategy agreement (or a strong admitted signal + AI agreement)."""
+        """Require multi-strategy agreement (or a strong signal with direction agreement)."""
         if not candles:
             return []
         states = await self.registry.states()
@@ -76,7 +76,7 @@ class StrategyEngine:
                 states.get(s.id, {}).get("status") == "ADMITTED" for s in self.registry.all()
                 if s.id in supporters[side]
             )
-            agreement = distinct >= 2 or (strong_single and ai_direction == side)
+            agreement = distinct >= 2 or (strong_single and direction == side)
             if consensus >= min_consensus and agreement:
                 proposals.append(TradeProposal(
                     symbol=symbol, side=side, strength=round(min(consensus, 1.0), 4),
@@ -86,9 +86,9 @@ class StrategyEngine:
 
         proposals.sort(key=lambda p: p.consensus, reverse=True)
         async with session_scope() as session:
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="StrategyEngine",
                 action=f"evaluated {len(self.registry.all())} strategies for {symbol}",
-                detail={"proposals": [p.__dict__ for p in proposals], "ai_direction": ai_direction},
+                detail={"proposals": [p.__dict__ for p in proposals], "direction": direction},
             )
         return proposals

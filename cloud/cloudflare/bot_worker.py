@@ -13,9 +13,7 @@ from urllib.parse import urlparse
 from workers import Response, WorkerEntrypoint, fetch
 
 from formatting import (
-    ASK_SYSTEM,
     bottom_keyboard,
-    build_ask_prompt,
     command_from_text,
     format_trade_event,
     handle_command,
@@ -188,20 +186,6 @@ class Default(WorkerEntrypoint):
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")
 
-        if text.strip().lower().startswith("/ask"):
-            question = text.strip()[4:].strip()
-            if not _allowed(user_id, allowed_raw):
-                reply = "Доступ только для владельца."
-            elif not question:
-                reply = "Напишите вопрос после команды, например: /ask почему не открылась сделка?"
-            elif await self._chat_limit_exceeded(user_id):
-                reply = "Лимит вопросов на сегодня исчерпан (25)."
-            else:
-                reply = "🤖 " + await self._ask_llm(question, state)
-            if chat_id is not None:
-                await _send(token, chat_id, reply[:3500])
-            return Response.json({"ok": True})
-
         reply, queued, keyboard = handle_command(
             text, state, allowed=_allowed(user_id, allowed_raw)
         )
@@ -221,49 +205,6 @@ class Default(WorkerEntrypoint):
         await self.env.DB.prepare(
             "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
         ).bind(command, str(user_id), datetime.now(timezone.utc).isoformat()).run()
-
-    async def _chat_limit_exceeded(self, user_id: object) -> bool:
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        rows = await self.env.DB.prepare(
-            "SELECT count FROM chat_usage WHERE user_id = ? AND day = ?"
-        ).bind(str(user_id), day).run()
-        count = int(getattr(rows.results[0], "count", 0)) if rows.results else 0
-        if count >= 25:
-            return True
-        await self.env.DB.prepare(
-            "INSERT INTO chat_usage (user_id, day, count) VALUES (?, ?, 1) "
-            "ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1"
-        ).bind(str(user_id), day).run()
-        return False
-
-    async def _ask_llm(self, question: str, state: dict) -> str:
-        key = getattr(self.env, "LLM_API_KEY", "")
-        model = getattr(self.env, "LLM_MODEL", "openai/gpt-oss-120b")
-        if not key:
-            return "ИИ-провайдер не настроен в облаке."
-        try:
-            response = await fetch(
-                "https://api.groq.com/openai/v1/chat/completions",
-                method="POST",
-                headers={"Authorization": "Bearer " + key, "content-type": "application/json"},
-                body=json.dumps({
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": ASK_SYSTEM},
-                        {"role": "user", "content": build_ask_prompt(question, state)},
-                    ],
-                    "max_tokens": 700,
-                    "temperature": 0.3,
-                }),
-            )
-            body = json.loads(await response.text())
-            answer = body["choices"][0]["message"].get("content") or ""
-            if not answer.strip() and body["choices"][0]["message"].get("reasoning"):
-                answer = "Модель вернула только рассуждения без ответа. Повторите вопрос."
-            return answer.strip()[:2500] or "Не удалось получить ответ."
-        except Exception as exc:  # noqa: BLE001 - never break the bot on LLM failure
-            print(f"ask failed: {type(exc).__name__}")
-            return "ИИ сейчас недоступен — бот продолжает работать в детерминированном режиме."
 
     async def _api(self, request, key: str):
         expected = getattr(self.env, "READ_TOKEN", "")

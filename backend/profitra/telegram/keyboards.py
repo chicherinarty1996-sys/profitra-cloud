@@ -9,7 +9,6 @@ MENU = (
     ("Portfolio", "menu:portfolio"),
     ("Markets", "menu:markets"),
     ("Market Scanner", "menu:scanner"),
-    ("AI Activity", "menu:activity"),
     ("Strategies", "menu:strategies"),
     ("Risk Management", "menu:risk"),
     ("Trade History", "menu:trades"),

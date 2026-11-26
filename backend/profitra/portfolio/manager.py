@@ -152,7 +152,7 @@ class PortfolioManager:
                 },
             )
             session.add(trade)
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="PortfolioManager", action=f"opened {intent.symbol}",
                 detail={"amount": fill.amount, "price": fill.price, "fee": fill.fee},
             )
@@ -185,7 +185,7 @@ class PortfolioManager:
 
         await self._set_cash(await self.cash() + proceeds)
         async with session_scope() as session:
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="PortfolioManager", action=f"closed {symbol}",
                 detail={"pnl": round(pnl, 6), "reason": reason},
             )

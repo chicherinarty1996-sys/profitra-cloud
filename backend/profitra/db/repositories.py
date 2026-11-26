@@ -44,11 +44,11 @@ class EventRepository:
         await self.session.flush()
         return row
 
-    async def ai_activity(
+    async def activity(
         self, module: str, action: str, *, status: str = "OK",
         detail: dict[str, Any] | None = None, duration_ms: int = 0,
-    ) -> m.AIActivity:
-        row = m.AIActivity(
+    ) -> m.ActivityLog:
+        row = m.ActivityLog(
             module=module, action=action, status=status, detail=detail or {}, duration_ms=duration_ms
         )
         self.session.add(row)

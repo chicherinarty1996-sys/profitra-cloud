@@ -193,7 +193,7 @@ class MarketScanner:
         self, instruments: int, opportunities: int, errors: list[str], duration_ms: int
     ) -> None:
         async with session_scope() as session:
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="MarketScanner", action=f"scanned {instruments} instruments",
                 detail={"opportunities": opportunities, "errors": errors},
                 status="OK" if not errors else "PARTIAL", duration_ms=duration_ms,

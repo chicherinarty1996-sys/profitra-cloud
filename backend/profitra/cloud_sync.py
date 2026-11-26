@@ -24,8 +24,6 @@ from profitra.core.logging import get_logger
 from profitra.core.utils import utcnow
 from profitra.db.base import create_tables, init_engine, session_scope
 from profitra.db.models import (
-    AIActivity,
-    AIDecision,
     AuditLog,
     BacktestResult,
     LiveOrder,
@@ -161,12 +159,6 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
         risks = (await session.scalars(
             select(RiskEvent).order_by(RiskEvent.id.desc()).limit(50)
         )).all()
-        ai_activity = (await session.scalars(
-            select(AIActivity).order_by(AIActivity.id.desc()).limit(50)
-        )).all()
-        decisions = (await session.scalars(
-            select(AIDecision).order_by(AIDecision.ts.desc()).limit(30)
-        )).all()
         news = (await session.scalars(select(NewsItem).order_by(NewsItem.id.desc()).limit(30))).all()
         system_events = (await session.scalars(
             select(SystemEvent).order_by(SystemEvent.id.desc()).limit(50)
@@ -190,7 +182,7 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
     return {
         "meta": {
             "ts": utcnow().isoformat(),
-            "generated_by": "github-actions",
+            "generated_by": "yandex-functions",
             "cycle": status.get("last_cycle", {}),
             "audit": audit,
         },
@@ -264,15 +256,6 @@ async def build_state(app: ProfitRaApplication) -> dict[str, Any]:
             "mode": app.settings.trading_mode.value,
             "live_enabled": app.settings.is_live,
         },
-        "ai/activity": [{
-            "ts": r.ts.isoformat(), "module": r.module, "action": r.action,
-            "status": r.status, "detail": r.detail,
-        } for r in ai_activity],
-        "ai/decisions": [{
-            "id": r.id, "ts": r.ts.isoformat(), "symbol": r.context.get("symbol"),
-            "hypothesis": r.hypothesis, "decision": r.decision,
-            "rationale": r.rationale, "outcome": r.outcome,
-        } for r in decisions],
         "news": [{
             "title": r.title, "source": r.source, "url": r.url,
             "relevance": r.relevance, "verified": r.verified,

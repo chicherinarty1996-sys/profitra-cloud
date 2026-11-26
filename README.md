@@ -20,13 +20,12 @@ VM-based:
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Scheduler | GitHub Actions, every 30 min | 2000 free min/month for a private repo; no card, works from RU |
+| Scheduler | Yandex Cloud Functions timer, every 10 min | Free tier covers invocations; no card, works from RU |
 | Database | Neon Free Postgres (1 GB, auto-wake) | Supabase requires manual resume after 7 days; Neon wakes on connect |
 | Bot & read API | Cloudflare Worker + D1 | Free without card, works from RU, no inbound port/TLS needed |
-| Compute limits | 10 ms CPU on Workers | Heavy engine runs in Actions; Worker only formats/reads state |
+| Compute limits | 10 ms CPU on Workers | Heavy engine runs in Yandex Functions; Worker only formats/reads state |
 | Market data | Kraken public REST (keyless), Coinbase fallback | Both verified reachable; no paid API |
-| News | CoinDesk + Cointelegraph RSS (keyless) | Verified reachable; defusedxml; prompt-injection filtered |
-| LLM | Groq / Gemini / OpenRouter free models | Pluggable, hard daily caps, deterministic fallback |
+| News | CoinDesk + Cointelegraph RSS (keyless) | Verified reachable; defusedxml; injection filtered |
 | Frontend | React + TS + Vite + Tailwind + Recharts | Static build served from Cloudflare Pages or locally |
 
 Full RU setup: [`docs/CLOUD_RU.md`](docs/CLOUD_RU.md).
@@ -70,9 +69,9 @@ and your user ID into `.env` (`PROFITRA_TELEGRAM_BOT_TOKEN`,
 [`docs/CLOUD_RU.md`](docs/CLOUD_RU.md) instead — the token goes to Cloudflare
 Secrets, your user ID goes to both Cloudflare and GitHub Secrets.
 
-To enable AI hypotheses, set one free key in `.env` or GitHub Secrets
-([instructions](docs/LLM_SETUP.md)). Without a key, analysis stays fully
-deterministic and no LLM-dependent decisions are made.
+All decisions are deterministic: technical factors, risk rules and learned
+PAPER parameters. The platform has no LLM dependency and sends no data to AI
+providers.
 
 ---
 
@@ -88,7 +87,7 @@ deterministic and no LLM-dependent decisions are made.
   blind retries. Unknown LIVE outcomes are queried, never resent.
 - No leverage, margin, futures, options or spot shorting.
 - External news is untrusted: XML is parsed safely, instruction-like text is
-  detected and never sent to an LLM, and items are never marked verified.
+  detected and ignored, and items are never marked verified.
 - Secrets live only in environment variables / local `.env` (git-ignored).
   API responses and logs never expose them.
 
@@ -118,8 +117,7 @@ idempotency and restart-safe cash.
   The engine will keep analysing and will block uneconomic orders — by design.
 - Paper Trading requires 30 calendar days before LIVE can even be considered;
   good backtests alone never promote a strategy.
-- Free LLM quotas are not guaranteed. When exhausted or unavailable, the system
-  falls back to deterministic analysis and blocks decisions that require AI.
-- Exchange jurisdiction/availability for Kraken must be checked by you before
+- No LLM is used: analysis is deterministic and does not adapt to news meaning.
+- Exchange jurisdiction/availability for Bybit must be checked by you before
   any real trading. The private adapter is prepared but disabled.
 - Tax export is operational CSV, not an official tax document.

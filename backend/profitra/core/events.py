@@ -32,7 +32,6 @@ class EventType(StrEnum):
     SCAN_COMPLETED = "market.scan_completed"
     OPPORTUNITY_FOUND = "market.opportunity"
     NEWS_ITEM = "news.item"
-    AI_DECISION = "ai.decision"
     STRATEGY_ADMITTED = "strategy.admitted"
     STRATEGY_REJECTED = "strategy.rejected"
     TRADE_BLOCKED = "risk.trade_blocked"

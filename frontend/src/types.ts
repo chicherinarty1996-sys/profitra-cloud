@@ -42,15 +42,6 @@ export type Strategy = {
   params: Record<string, unknown>; status: string; is_active: boolean
 }
 
-export type Activity = {
-  ts: string; module: string; action: string; status: string; detail: Record<string, unknown>
-}
-
-export type Decision = {
-  id: string; ts: string; symbol: string; hypothesis: string; decision: string
-  rationale: string; outcome: { source?: string }
-}
-
 export type Health = {
   healthy: boolean
   status: string
@@ -71,6 +62,6 @@ export type LearningReport = {
 
 export type Config = {
   environment: string; trading_mode: string; live_trading_enabled: boolean
-  llm_provider: string; llm_model: string; news_enabled: boolean
+  news_enabled: boolean
   risk_limits: Record<string, number>
 }

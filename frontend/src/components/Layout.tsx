@@ -5,7 +5,6 @@ const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: '◈' },
   { id: 'markets', label: 'Markets', icon: '≋' },
   { id: 'trading', label: 'Trading', icon: '⇄' },
-  { id: 'ai', label: 'AI Activity', icon: '✦' },
   { id: 'strategies', label: 'Strategy Lab', icon: '⚗' },
   { id: 'risk', label: 'Risk Management', icon: '⛨' },
   { id: 'learning', label: 'Self-Learning', icon: '✧' },

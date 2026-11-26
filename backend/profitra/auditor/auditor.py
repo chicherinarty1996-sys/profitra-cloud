@@ -62,7 +62,7 @@ class PerformanceAuditor:
             "note": "Paper Trading results do not guarantee future live results.",
         }
         async with session_scope() as session:
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="PerformanceAuditor", action=f"audit {strategy_id}",
                 detail={"verdict": verdict, "warnings": warnings},
             )

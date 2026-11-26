@@ -176,7 +176,7 @@ class PerformanceLearner:
 
     async def _record(self, report: LearningReport) -> None:
         async with session_scope() as session:
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="PerformanceLearner",
                 action=f"analysed {report.trades_analysed} paper trades",
                 detail={"status": report.status, "lessons": len(report.lessons)},

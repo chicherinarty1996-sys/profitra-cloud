@@ -47,7 +47,7 @@ def test_read_endpoints(client):
         "/api/strategies", "/api/strategies/results", "/api/strategies/active",
         "/api/risk/status", "/api/risk/limits", "/api/risk/events",
         "/api/trading/orders", "/api/trading/history", "/api/trading/paper/status",
-        "/api/ai/activity", "/api/ai/decisions", "/api/news", "/api/system/config",
+        "/api/news", "/api/system/config",
         "/api/system/events",
     ]:
         response = client.get(path, headers=auth(client))

@@ -31,7 +31,6 @@ COMMANDS = [
     BotCommand(command="performance", description="Результаты"),
     BotCommand(command="trades", description="История сделок"),
     BotCommand(command="risk", description="Риск-менеджер"),
-    BotCommand(command="activity", description="Активность ИИ"),
     BotCommand(command="learning", description="Самообучение"),
     BotCommand(command="mode", description="Режим симуляции"),
     BotCommand(command="approve_live", description="Одобрить LIVE"),
@@ -102,7 +101,6 @@ class ProfitraBot:
                 f"🟢 Статус: <b>{html.escape(system['status'])}</b>\n"
                 f"Режим: {html.escape(system['trading_mode'])}\n"
                 f"Источник данных: {html.escape(status['scanner']['active_source'])}\n"
-                f"LLM: {status['ai']['llm_available']} ({html.escape(str(status['ai']['provider']))})\n"
                 f"Капитал: {status['portfolio']['total_equity']:.2f} {html.escape(status['portfolio']['currency'])}\n"
                 f"Сигнал: {html.escape(str(status['last_cycle'].get('opportunities', 0)))} возможностей",
             )
@@ -217,22 +215,6 @@ class ProfitraBot:
                 f"LIVE допуск: {'ДА' if elig['eligible'] else 'НЕТ'}",
             )
 
-        @self.dp.message(Command("activity"))
-        async def cmd_activity(message: Message) -> None:
-            if not self._guard(message, "activity"):
-                return
-            stats = self.app.ai.stats()
-            lines = [
-                "🤖 <b>Активность ИИ</b>",
-                f"Провайдер: {html.escape(str(stats['provider']))} / {html.escape(str(stats['model']))}",
-                f"LLM доступен: {stats['llm_available']}",
-                f"Запросов LLM: {stats['llm_calls']}, детерминированных: {stats['deterministic_fallbacks']}",
-                f"Бюджет: {stats['budget']['requests']}/{stats['budget']['daily_request_limit']} запросов, "
-                f"{stats['budget']['tokens_in'] + stats['budget']['tokens_out']}/"
-                f"{stats['budget']['daily_token_limit']} токенов",
-            ]
-            await message.answer("\n".join(lines))
-
         @self.dp.message(Command("mode"))
         async def cmd_mode(message: Message) -> None:
             if not self._guard(message, "mode"):
@@ -304,7 +286,7 @@ class ProfitraBot:
                 return
             await message.answer(
                 "Команды: /status /balance /portfolio /markets /scanner /strategies "
-                "/performance /trades /risk /activity /learning /mode /pause /resume /stop /help\n\n"
+                "/performance /trades /risk /learning /mode /pause /resume /stop /help\n\n"
                 "Система не обещает прибыль. При отсутствии безопасных возможностей она ожидает."
             )
 
@@ -315,14 +297,14 @@ class ProfitraBot:
             section = callback.data.split(":", 1)[1]  # type: ignore[union-attr]
             command = {
                 "dashboard": "status", "portfolio": "portfolio", "markets": "markets",
-                "scanner": "scanner", "activity": "activity", "strategies": "strategies",
+                "scanner": "scanner", "strategies": "strategies",
                 "risk": "risk", "trades": "trades", "performance": "performance",
-                "settings": "activity", "stop": "stop",
+                "settings": "status", "stop": "stop",
             }.get(section, "status")
             await callback.answer()
             handler = {
                 "status": cmd_status, "portfolio": cmd_portfolio, "markets": cmd_markets,
-                "scanner": cmd_scanner, "activity": cmd_activity, "strategies": cmd_strategies,
+                "scanner": cmd_scanner, "strategies": cmd_strategies,
                 "risk": cmd_risk, "trades": cmd_trades, "performance": cmd_performance,
                 "stop": cmd_stop,
             }[command]

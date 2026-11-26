@@ -2,21 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy import select
 
 from profitra.config import Settings, get_settings
 from profitra.core.events import EventBus, EventType
-from profitra.core.logging import get_logger
 from profitra.db.base import session_scope
 from profitra.db.models import NewsItem
 from profitra.db.repositories import EventRepository
-from profitra.news.sanitizer import llm_envelope
 from profitra.news.sources import RSSNewsSource
-
-logger = get_logger(__name__)
 
 POSITIVE = ("surge", "rally", "gain", "bullish", "growth", "adoption", "approve", "record",
             "upgrade", "inflow", "breakout", "strong", "positive", "rise", "soar")
@@ -29,29 +24,23 @@ SYMBOL_KEYWORDS: dict[str, tuple[str, ...]] = {
     "SOL/USD": ("solana", "sol"),
 }
 
-# Optional LLM enrichment: (untrusted_envelope) -> {"sentiment": ..., "summary": ...}
-LLMEnricher = Callable[[str], Awaitable[dict[str, Any]]]
-
-
 class NewsAnalyst:
     def __init__(
         self,
         source: RSSNewsSource | None = None,
         bus: EventBus | None = None,
         settings: Settings | None = None,
-        llm_enricher: LLMEnricher | None = None,
     ) -> None:
         self.source = source or RSSNewsSource(settings)
         self.bus = bus or EventBus()
         self.settings = settings or get_settings()
-        self.llm_enricher = llm_enricher
         self._last_items: list[dict[str, Any]] = []
 
     @property
     def last_items(self) -> list[dict[str, Any]]:
         return list(self._last_items)
 
-    async def run(self, *, enrich_top: int = 3) -> list[dict[str, Any]]:
+    async def run(self) -> list[dict[str, Any]]:
         if not self.settings.news_enabled:
             return []
         drafts = await self.source.fetch_all()
@@ -89,26 +78,10 @@ class NewsAnalyst:
                     "injection_detected": draft.injection_detected, "verified": False,
                 }
                 stored.append(item)
-            await EventRepository(session).ai_activity(
+            await EventRepository(session).activity(
                 module="NewsAnalyst", action=f"processed {len(stored)} new items",
                 detail={"feeds": len(self.settings.news_source_list)},
             )
-
-        top = sorted(stored, key=lambda x: x["relevance"], reverse=True)[:enrich_top]
-        if self.llm_enricher:
-            for item in top:
-                if item["injection_detected"]:
-                    logger.warning("news item skipped for LLM: injection detected", extra={"id": item["id"]})
-                    continue
-                try:
-                    envelope = llm_envelope(f"{item['title']}. {item.get('summary') or ''}",
-                                            source=item["source"])
-                    enriched = await self.llm_enricher(envelope)
-                    if isinstance(enriched, dict):
-                        item["llm_sentiment"] = enriched.get("sentiment")
-                        item["llm_summary"] = str(enriched.get("summary", ""))[:300]
-                except Exception as exc:  # noqa: BLE001 - LLM failure must not block news ingestion
-                    logger.warning("LLM news enrichment failed", extra={"error": str(exc)[:120]})
 
         self._last_items = stored[:30]
         for item in self._last_items[:5]:

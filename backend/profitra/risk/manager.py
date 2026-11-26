@@ -196,7 +196,7 @@ class RiskManager:
                 details={"checks": decision.checks, "details": decision.details},
             )
             if not decision.approved:
-                await EventRepository(session).ai_activity(
+                await EventRepository(session).activity(
                     module="RiskManager", action=f"blocked {intent.side} {intent.symbol}",
                     status="BLOCKED", detail={"reason": decision.reason},
                 )

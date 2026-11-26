@@ -3,7 +3,6 @@ import { Layout } from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import Markets from './pages/Markets'
 import Trading from './pages/Trading'
-import AIActivity from './pages/AIActivity'
 import Strategies from './pages/Strategies'
 import Risk from './pages/Risk'
 import Learning from './pages/Learning'
@@ -15,7 +14,6 @@ const PAGES: Record<string, () => JSX.Element> = {
   dashboard: Dashboard,
   markets: Markets,
   trading: Trading,
-  ai: AIActivity,
   strategies: Strategies,
   risk: Risk,
   learning: Learning,

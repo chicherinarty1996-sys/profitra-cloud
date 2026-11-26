@@ -107,16 +107,11 @@ def test_bot_formatting_respects_owner_allow_list():
     assert formatting.command_from_text("📊 Статус") == "/status"
     assert formatting.command_from_text("/risk") == "/risk"
 
-    prompt = formatting.build_ask_prompt("почему нет сделок?", payload)
-    assert "почему нет сделок?" in prompt
-    assert "Never claim that you placed" in formatting.ASK_SYSTEM
-    assert "api_key" not in prompt.lower()
-
     import re
 
     for command in ("/start", "/help", "/mode", "/status", "/balance", "/portfolio",
                     "/markets", "/scanner", "/strategies", "/learning", "/performance",
-                    "/trades", "/risk", "/activity"):
+                    "/trades", "/risk"):
         text, _, _ = formatting.handle_command(command, payload, allowed=True)
         bad = [m.group(0) for m in re.finditer(r"<(?!/?b>)[^>]+>", text)]
         assert not bad, f"{command} contains invalid Telegram HTML: {bad}"

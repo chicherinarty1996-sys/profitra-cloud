@@ -260,21 +260,8 @@ class RiskEvent(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
-class AIDecision(Base):
-    __tablename__ = "ai_decisions"
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
-    context: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    hypothesis: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    decision: Mapped[str] = mapped_column(String(32), nullable=False)
-    rationale: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    sources: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
-    risk_decision: Mapped[str] = mapped_column(String(32), default="NOT_EVALUATED", nullable=False)
-    outcome: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-
-
-class AIActivity(Base):
-    __tablename__ = "ai_activity"
+class ActivityLog(Base):
+    __tablename__ = "activity_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     module: Mapped[str] = mapped_column(String(48), nullable=False)

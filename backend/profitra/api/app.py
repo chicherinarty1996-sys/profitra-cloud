@@ -372,34 +372,7 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
             "paper_started_at": await _paper_started(),
         }
 
-    # -------------------------------------------------------- ai / news / misc
-    @router.get("/ai/activity", dependencies=protected)
-    async def ai_activity() -> list[dict[str, Any]]:
-        from profitra.db.models import AIActivity
-
-        async with session_scope() as session:
-            rows = (await session.scalars(
-                select(AIActivity).order_by(AIActivity.id.desc()).limit(100)
-            )).all()
-        return [{
-            "ts": r.ts.isoformat(), "module": r.module, "action": r.action,
-            "status": r.status, "detail": r.detail,
-        } for r in rows]
-
-    @router.get("/ai/decisions", dependencies=protected)
-    async def ai_decisions() -> list[dict[str, Any]]:
-        from profitra.db.models import AIDecision
-
-        async with session_scope() as session:
-            rows = (await session.scalars(
-                select(AIDecision).order_by(AIDecision.ts.desc()).limit(100)
-            )).all()
-        return [{
-            "id": r.id, "ts": r.ts.isoformat(), "symbol": r.context.get("symbol"),
-            "hypothesis": r.hypothesis, "decision": r.decision,
-            "rationale": r.rationale, "outcome": r.outcome,
-        } for r in rows]
-
+    # -------------------------------------------------------- news / misc
     @router.get("/news", dependencies=protected)
     async def news() -> list[dict[str, Any]]:
         return application.news.last_items

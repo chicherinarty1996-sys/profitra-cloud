@@ -36,8 +36,9 @@ jobs:
           PROFITRA_TRADING_MODE: PAPER
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}
-          PROFITRA_EXCHANGE_PUBLIC: 'bybit'
-          PROFITRA_BYBIT_PUBLIC_PROXY: 'https://profitra-bot.chicherinarty1996.workers.dev/proxy/bybit'
+          # GitHub runners are US-based and Bybit blocks US/Cloudflare egress,
+          # so analysis uses keyless Coinbase public data; execution venue stays Bybit.
+          PROFITRA_EXCHANGE_PUBLIC: 'coinbase'
           PROFITRA_EXCHANGE_PRIVATE: 'bybit'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
           PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}

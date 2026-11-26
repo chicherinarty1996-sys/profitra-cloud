@@ -270,6 +270,33 @@ class CoinbasePublicProvider:
             change_pct=0.0, ts=ts, source=self.name,
         )
 
+    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
+        out: list[Ticker] = []
+        for symbol in symbols[:60]:
+            try:
+                out.append(await self.get_ticker(symbol))
+            except Exception as exc:  # noqa: BLE001 - skip unsupported products
+                logger.debug("coinbase ticker skipped", extra={
+                    "symbol": symbol, "error": str(exc)[:100],
+                })
+                continue
+        return out
+
+    async def list_instruments(self) -> list[dict[str, Any]]:
+        products = await self._get("", {}, ttl=3600.0)
+        out: list[dict[str, Any]] = []
+        for item in products:
+            if item.get("status") != "online":
+                continue
+            symbol = f"{item.get('base_currency')}/{item.get('quote_currency')}"
+            out.append({
+                "exchange": self.name, "symbol": symbol,
+                "base": item.get("base_currency", ""), "quote": item.get("quote_currency", ""),
+                "status": "online", "min_order_size": safe_float(item.get("base_min_size")),
+                "price_precision": 8, "amount_precision": 8, "fee_pct": 0.6, "meta": {},
+            })
+        return out
+
     async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
         granularity = interval_minutes * 60
         raw = await self._get(f"{self._product(symbol)}/candles", {"granularity": granularity}, ttl=30.0)
@@ -301,11 +328,12 @@ class MarketDataAggregator:
         if primary is None:
             from profitra.market.bybit_provider import BybitPublicProvider
 
-            primary = (
-                BybitPublicProvider(self.settings)
-                if self.settings.exchange_public == "bybit"
-                else KrakenPublicProvider(self.settings)
-            )
+            if self.settings.exchange_public == "bybit":
+                primary = BybitPublicProvider(self.settings)
+            elif self.settings.exchange_public == "coinbase":
+                primary = CoinbasePublicProvider()
+            else:
+                primary = KrakenPublicProvider(self.settings)
         self.primary = primary
         self.fallback = fallback or CoinbasePublicProvider()
         self.active_source = self.primary.name

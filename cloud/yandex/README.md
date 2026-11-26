@@ -5,7 +5,18 @@ signed Bybit requests are relayed through a function running in a Russian
 region. Signing still happens in the bot process; this function never receives
 the Bybit API secret and forwards only to Bybit V5 hosts.
 
-## Cost
+## Scheduled analysis cycle
+
+The one-shot `cycle()` also runs in Yandex Functions (`profitra-cycle`) via the
+`profitra-cycle-10m` timer (`0/10 * ? * * *`). Deploy it with the manual GitHub
+Actions workflow **Deploy PROFITRA cycle to Yandex**, which passes all settings
+from repository secrets/variables. The old 30-minute GitHub Actions schedule is
+disabled, so no Actions minutes are consumed.
+
+At 10-minute intervals and ~20-second runs with 256 MB the function uses about
+6 GB×hours per month — inside the permanent free tier.
+
+## Relay cost
 
 Yandex Cloud Functions free tier, every month: 1 000 000 invocations and
 10 GB×hours. This relay is called only in LIVE, a few times per cycle, so it

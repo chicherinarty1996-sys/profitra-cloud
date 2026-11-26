@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from profitra.config import Settings, get_settings
+from profitra.core.utils import utcnow
 from profitra.risk.limits import RiskLimits
 from profitra.risk.sizing import atr_position_size
 from profitra.strategies.pairs import PairAnalyzer
@@ -54,6 +55,29 @@ def test_pair_zscore_detects_dislocation(isolated_database):
     assert analyzer.evaluate("A", "B", -3.0).action == "BUY_A"
     assert analyzer.evaluate("A", "B", 0.1).action == "CLOSE"
     assert len(analyzer.pairs()) == 2
+
+
+async def test_reset_paper_state_clears_history_and_sets_capital(isolated_database):
+    from profitra.db.base import session_scope
+    from profitra.db.models import Position, Trade
+    from profitra.db.repositories import SettingsRepository
+    from profitra.portfolio.maintenance import reset_paper_state
+
+    async with session_scope() as session:
+        session.add(Position(
+            id="p1", instrument="BTC/USDT", mode="PAPER", side="BUY",
+            amount=1, entry_price=100, entry_fee=0, opened_at=utcnow(),
+        ))
+        session.add(Trade(
+            id="t1", mode="PAPER", instrument="BTC/USDT", side="BUY",
+            amount=1, entry_price=100, pnl=0, pnl_pct=0, opened_at=utcnow(),
+        ))
+    result = await reset_paper_state(5.0)
+    assert result["new_capital"] == 5.0
+    async with session_scope() as session:
+        assert await session.get(Position, "p1") is None
+        assert await session.get(Trade, "t1") is None
+        assert await SettingsRepository(session).get("portfolio_cash_v1") == 5.0
 
 
 def test_settings_validate_assignment(isolated_database):

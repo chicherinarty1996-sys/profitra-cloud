@@ -64,7 +64,8 @@ class Settings(BaseSettings):
     # Trading / capital
     trading_mode: TradingMode = TradingMode.PAPER
     live_trading_enabled: bool = False
-    initial_capital: float = 1000.0
+    live_use_paper_params: bool = False
+    initial_capital: float = 5.0  # ≈ 450 RUB — close to the planned real deposit
     quote_currency: str = "USD"
 
     # Exchange routing
@@ -212,6 +213,7 @@ class Settings(BaseSettings):
             "environment": self.environment.value,
             "trading_mode": self.trading_mode.value,
             "live_trading_enabled": self.live_trading_enabled,
+            "live_use_paper_params": self.live_use_paper_params,
             "quote_currency": self.quote_currency,
             "kraken_enabled": self.kraken_enabled,
             "exchange_public": self.exchange_public,

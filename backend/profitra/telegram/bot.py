@@ -34,6 +34,7 @@ COMMANDS = [
     BotCommand(command="activity", description="Активность ИИ"),
     BotCommand(command="learning", description="Самообучение"),
     BotCommand(command="mode", description="Режим симуляции"),
+    BotCommand(command="approve_live", description="Одобрить LIVE"),
     BotCommand(command="pause", description="Пауза"),
     BotCommand(command="resume", description="Возобновить"),
     BotCommand(command="stop", description="Аварийная остановка"),
@@ -257,6 +258,18 @@ class ProfitraBot:
             for lesson in report.lessons[:5]:
                 lines.append(f"• {lesson['category']}: {lesson['subject']}")
             await message.answer("\n".join(lines))
+
+        @self.dp.message(Command("approve_live"))
+        async def cmd_approve_live(message: Message) -> None:
+            if not self._guard(message, "approve_live"):
+                return
+            parts = (message.text or "").split(maxsplit=1)
+            if len(parts) < 2 or parts[1].strip().upper() != "I ACCEPT LIVE RISK":
+                await message.answer("Подтвердите: /approve_live I ACCEPT LIVE RISK")
+                return
+            await self.app.lifecycle.approve_live(user_id=message.from_user.id)  # type: ignore[union-attr]
+            await audit_command(message.from_user.id, "approve_live")  # type: ignore[union-attr]
+            await message.answer("Одобрение LIVE сохранено. Торговля не включена автоматически.")
 
         @self.dp.message(Command("pause"))
         async def cmd_pause(message: Message) -> None:

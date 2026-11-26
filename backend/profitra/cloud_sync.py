@@ -120,6 +120,12 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
                 await app.lifecycle.request_mode(
                     "LIVE" if command == "mode_live" else "PAPER", user_id=owner_id
                 )
+            elif command == "approve_live":
+                try:
+                    owner_id = int(args) if args.strip().isdigit() else 0
+                except ValueError:
+                    owner_id = 0
+                await app.lifecycle.approve_live(user_id=owner_id)
             elif command == "learning_promote":
                 try:
                     owner_id = int(args) if args.strip().isdigit() else 0

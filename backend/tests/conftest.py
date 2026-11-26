@@ -17,6 +17,7 @@ from profitra.market.providers import Candle, MarketDataAggregator, Ticker
 async def isolated_database(tmp_path, monkeypatch):
     db_path = tmp_path / "profitra_test.db"
     monkeypatch.setenv("PROFITRA_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setenv("PROFITRA_INITIAL_CAPITAL", "1000.0")
     monkeypatch.setenv("PROFITRA_API_TOKEN", "test-api-token")
     monkeypatch.setenv("PROFITRA_TELEGRAM_ALLOWED_USER_IDS", "12345")
     monkeypatch.setenv("PROFITRA_TELEGRAM_BOT_TOKEN", "")

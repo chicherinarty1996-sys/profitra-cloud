@@ -155,9 +155,12 @@ class ProfitRaApplication:
             }
             try:
                 effective_mode = await self.lifecycle.effective_mode()
+                use_paper_params = (
+                    effective_mode == "PAPER"
+                    or (effective_mode == "LIVE" and self.settings.live_use_paper_params)
+                )
                 min_score = (
-                    self.settings.paper_min_opportunity_score
-                    if effective_mode == "PAPER" else 0.35
+                    self.settings.paper_min_opportunity_score if use_paper_params else 0.35
                 )
                 opportunities = await self.scanner.scan(force=True, min_score=min_score)
                 result["opportunities"] = len(opportunities)
@@ -441,12 +444,16 @@ class ProfitRaApplication:
         hypothesis = await self.ai.form_hypothesis(context)
         learned = await self.learner.current()
         effective_mode = await self.lifecycle.effective_mode()
+        use_paper_params = (
+            effective_mode == "PAPER"
+            or (effective_mode == "LIVE" and self.settings.live_use_paper_params)
+        )
         apply_learning = effective_mode == "PAPER" or (
             effective_mode == "LIVE" and await self.lifecycle.live_learning_enabled()
         )
         params = (learned.params or {}) if apply_learning else {}
         min_confidence = float(params.get("min_confidence", 0.30))
-        if effective_mode == "PAPER":
+        if use_paper_params:
             min_confidence = max(min_confidence, self.settings.paper_min_confidence)
         max_spread = float(params.get("max_spread_pct", 1.0))
         if hypothesis.confidence < min_confidence:
@@ -471,17 +478,17 @@ class ProfitRaApplication:
             opportunity.symbol, candles,
             ai_direction=hypothesis.direction,
             min_consensus=(
-                self.settings.paper_consensus_min if effective_mode == "PAPER" else 0.45
+                self.settings.paper_consensus_min if use_paper_params else 0.45
             ),
         )
         if (
             not any(p.side == "BUY" for p in proposals)
-            and effective_mode == "PAPER"
+            and use_paper_params
             and hypothesis.direction != "SHORT"
             and hypothesis.confidence >= self.settings.paper_min_confidence
         ):
-            # PAPER-only exploration: collect real execution statistics for the
-            # learning loop even when classical strategies are all HOLD.
+            # Exploratory entry when strategies are all HOLD (PAPER, or LIVE
+            # with the owner's live_use_paper_params flag).
             proposals = [TradeProposal(
                 symbol=opportunity.symbol, side="BUY",
                 strength=min(float(opportunity.analysis.score), 0.6),

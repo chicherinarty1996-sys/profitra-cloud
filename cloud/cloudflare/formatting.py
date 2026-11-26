@@ -148,7 +148,9 @@ def handle_command(
     text: str, payload: dict[str, Any], *, allowed: bool
 ) -> tuple[str, str | None, dict[str, Any] | None]:
     """Return (reply, optional queued command, optional keyboard)."""
-    command = (text or "").strip().split()[0].lower().split("@")[0] if text else ""
+    parts = (text or "").strip().split(maxsplit=1)
+    command = parts[0].lower().split("@")[0] if parts else ""
+    command_args = parts[1].strip() if len(parts) > 1 else ""
 
     if not allowed:
         return "Доступ только для владельца. Ваш ID не в списке разрешённых.", None, None
@@ -177,7 +179,8 @@ def handle_command(
             "• стратегии, риск и журнал сделок\n"
             "• самообучение на PAPER-сделках\n\n"
             "Команды: /mode /status /balance /portfolio /markets /scanner /strategies "
-            "/learning /risk /trades /ask «вопрос» /pause /resume /stop /help\n"
+            "/learning /risk /trades /ask «вопрос» /approve_live I ACCEPT LIVE RISK\n"
+            "/pause /resume /stop /help\n"
             "Реальные сделки заблокированы.",
             None,
             main_keyboard(),
@@ -336,6 +339,18 @@ def handle_command(
         if not items:
             lines.append("Активности пока нет.")
         return "\n".join(lines), None, None
+
+    if command == "/approve_live":
+        if command_args.upper() != "I ACCEPT LIVE RISK":
+            return (
+                "Подтвердите намерение: /approve_live I ACCEPT LIVE RISK",
+                None, None,
+            )
+        return (
+            "✅ Одобрение LIVE принято в очередь. Оно не включает торговлю само — "
+            "все ворота и флаги должны быть открыты отдельно.",
+            "approve_live", None,
+        )
 
     if command == "/pause":
         return "Пауза принята. Применится в ближайшем цикле (до 30 мин).", "pause", None

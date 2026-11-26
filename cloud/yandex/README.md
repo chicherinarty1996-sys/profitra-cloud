@@ -13,8 +13,11 @@ Actions workflow **Deploy PROFITRA cycle to Yandex**, which passes all settings
 from repository secrets/variables. The old 30-minute GitHub Actions schedule is
 disabled, so no Actions minutes are consumed.
 
-At 10-minute intervals and ~20-second runs with 256 MB the function uses about
-6 GB×hours per month — inside the permanent free tier.
+At 10-minute intervals the function runs at 128 MB in ~17–45 seconds. Observed
+billing after all test invocations was 0.00169 ₽ per 30 days, i.e. effectively
+free. LLM providers are unreachable from the Russian function, so the deployed
+version uses the deterministic AI fallback (`PROFITRA_LLM_PROVIDER_ORDER=none`);
+this keeps the cycle fast and avoids 20-second provider timeouts.
 
 ## Relay cost
 

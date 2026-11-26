@@ -42,6 +42,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        validate_assignment=True,
     )
 
     # Core
@@ -96,12 +97,17 @@ class Settings(BaseSettings):
     )
     news_check_interval_seconds: int = 900
 
-    # Immutable-by-policy risk limits (frozen dataclass-like fields)
-    risk_per_trade_pct: float = Field(default=1.0, frozen=True)
-    risk_daily_loss_pct: float = Field(default=2.0, frozen=True)
-    risk_max_drawdown_pct: float = Field(default=10.0, frozen=True)
-    risk_max_position_pct: float = Field(default=10.0, frozen=True)
-    min_paper_days_before_live: int = Field(default=30, frozen=True)
+    # Owner-configurable risk budget (AI cannot change these at runtime)
+    risk_per_trade_pct: float = Field(default=1.0, ge=0.1, le=5.0)
+    risk_daily_loss_pct: float = Field(default=2.0, ge=0.5, le=10.0)
+    risk_max_drawdown_pct: float = Field(default=10.0, ge=2.0, le=40.0)
+    risk_max_position_pct: float = Field(default=10.0, ge=1.0, le=50.0)
+    min_paper_days_before_live: int = Field(default=30, ge=0)
+    risk_calm_multiplier: float = Field(default=1.5, ge=0.5, le=3.0)
+    risk_normal_multiplier: float = Field(default=1.0, ge=0.5, le=3.0)
+    risk_storm_multiplier: float = Field(default=0.5, ge=0.2, le=2.0)
+    atr_calm_pct: float = Field(default=0.8, gt=0)
+    atr_storm_pct: float = Field(default=3.0, gt=0)
 
     # Execution
     order_idempotency_ttl_seconds: int = 86400
@@ -112,6 +118,22 @@ class Settings(BaseSettings):
     paper_consensus_min: float = 0.25
     paper_position_pct: float = 0.10
     paper_min_confidence: float = 0.40
+
+    # Adaptive ATR engine
+    atr_period: int = 14
+    atr_stop_mult: float = 1.5
+    atr_target_mult: float = 2.5
+    atr_trail_mult: float = 2.0
+    grid_enabled: bool = True
+    grid_max_tranches: int = 3
+    grid_offsets: str = "0.5,1.0,1.5"
+
+    # Relative-value pairs
+    pairs_enabled: bool = True
+    pairs_list: str = "XBT/USD:ETH/USD,ETH/USD:SOL/USD"
+    pairs_window: int = 48
+    pairs_entry_z: float = 2.0
+    pairs_exit_z: float = 0.5
 
     # Backups
     backup_enabled: bool = True
@@ -192,6 +214,12 @@ class Settings(BaseSettings):
                 "risk_max_drawdown_pct": self.risk_max_drawdown_pct,
                 "risk_max_position_pct": self.risk_max_position_pct,
                 "min_paper_days_before_live": self.min_paper_days_before_live,
+                "risk_mode": "adaptive",
+                "risk_calm_multiplier": self.risk_calm_multiplier,
+                "risk_normal_multiplier": self.risk_normal_multiplier,
+                "risk_storm_multiplier": self.risk_storm_multiplier,
+                "atr_calm_pct": self.atr_calm_pct,
+                "atr_storm_pct": self.atr_storm_pct,
             },
             "news_enabled": self.news_enabled,
         }

@@ -106,6 +106,8 @@ class MarketAnalyst:
             volatility_factor, regime = -0.2, "HIGH_VOLATILITY"
         else:
             volatility_factor, regime = -0.5, "EXTREME_VOLATILITY"
+        atr_regime = "STORM" if atr_pct >= 3.0 else "CALM" if atr_pct <= 0.8 else "NORMAL"
+        indicators["atr_regime"] = atr_regime
 
         microstructure = 0.0
         reasons: list[str] = []
@@ -135,6 +137,7 @@ class MarketAnalyst:
         data_quality = min(n / 50.0, 1.0)
         agreement = 1.0 - float(np.std(list(factors.values()))) / 2.0
         confidence = float(np.clip(data_quality * max(agreement, 0.1), 0.0, 1.0))
+        confidence *= {"CALM": 1.0, "NORMAL": 0.95, "STORM": 0.75}[atr_regime]
 
         levels = {
             "support": round(float(low.tail(min(20, n)).min()), 8),

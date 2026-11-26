@@ -89,7 +89,7 @@ class PortfolioManager:
                 "entry_price": p.entry_price, "mark": mark, "value": value,
                 "unrealized_pnl": round((mark - p.entry_price) * p.amount - p.entry_fee, 6),
                 "opened_at": p.opened_at.isoformat(),
-                "mode": p.mode,
+                "mode": p.mode, "meta": p.meta,
             })
         realized = sum(t.pnl for t in trades)
         peak = max(float(peak_row) if peak_row else 0.0, cash + positions_value,
@@ -138,7 +138,7 @@ class PortfolioManager:
                 amount=fill.amount, entry_price=fill.price, entry_fee=fill.fee,
                 opened_at=fill.ts, status="OPEN",
                 meta={"strategy_id": intent.strategy_id, "rationale": intent.rationale,
-                      "intent_id": intent.id},
+                      "intent_id": intent.id, **intent.meta},
             )
             session.add(position)
             trade = Trade(

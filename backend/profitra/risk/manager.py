@@ -100,6 +100,8 @@ class RiskManager:
 
         # 2. Forbidden instruments / leverage
         meta = intent.meta or {}
+        regime = str(meta.get("atr_regime") or self.limits.regime(float(meta.get("atr_pct", 0))))
+        details["risk_regime"] = regime
         require("no_leverage", float(meta.get("leverage", 1.0)) == 1.0, "leverage is forbidden")
         require("no_margin", not meta.get("margin", False), "margin is forbidden")
         require("no_futures", not meta.get("futures", False), "futures are forbidden")
@@ -131,13 +133,14 @@ class RiskManager:
             atr_pct = float(meta.get("atr_pct", 2.0))
             risk_amount = notional * atr_pct / 100 + costs
         details["risk_amount"] = round(risk_amount, 6)
-        details["max_risk_amount"] = round(self.limits.max_risk_amount(context.equity), 6)
+        max_risk = self.limits.adaptive_risk_amount(context.equity, regime)
+        details["max_risk_amount"] = round(max_risk, 6)
         require("risk_per_trade",
-                is_closing or risk_amount <= self.limits.max_risk_amount(context.equity),
+                is_closing or risk_amount <= max_risk,
                 "trade risk exceeds the per-trade limit")
 
         # 6. Daily loss and drawdown
-        daily_limit = self.limits.daily_loss_amount(context.equity)
+        daily_limit = self.limits.adaptive_daily_loss(context.equity, regime)
         require("daily_loss_limit", context.daily_realized_pnl > -daily_limit,
                 "daily loss limit reached; new trades blocked until next period")
         drawdown = (
@@ -145,7 +148,8 @@ class RiskManager:
             if context.peak_equity > 0 else 0.0
         )
         details["current_drawdown_pct"] = round(drawdown, 4)
-        require("max_drawdown", drawdown < self.limits.max_drawdown_pct,
+        max_drawdown = self.limits.adaptive_drawdown(context.peak_equity, regime) / max(context.peak_equity, 1) * 100
+        require("max_drawdown", drawdown < max_drawdown,
                 "maximum drawdown reached; emergency intervention required")
 
         # 7. Concentration
@@ -153,8 +157,9 @@ class RiskManager:
             p.get("amount", 0) * p.get("entry_price", 0)
             for p in context.positions if p.get("symbol") == intent.symbol
         )
+        max_position = self.limits.adaptive_position(context.equity, regime)
         require("position_concentration",
-                is_closing or existing_notional + notional <= self.limits.max_position_amount(context.equity),
+                is_closing or existing_notional + notional <= max_position,
                 "position would exceed the maximum capital allocation")
 
         # 8. Economic feasibility (after all costs)

@@ -6,7 +6,9 @@ import asyncio
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
+import pandas as pd
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from profitra.ai.core import AICore
@@ -20,6 +22,7 @@ from profitra.core.logging import get_logger, setup_logging
 from profitra.core.utils import utcnow
 from profitra.db.backup import BackupManager
 from profitra.db.base import create_tables, init_engine, session_scope
+from profitra.db.models import Position as PositionRow
 from profitra.db.repositories import StateRepository
 from profitra.exchanges.kraken import KrakenPrivateAdapter
 from profitra.execution.engine import ExecutionEngine
@@ -27,14 +30,17 @@ from profitra.execution.models import OrderIntent
 from profitra.execution.paper import PaperTradingSimulator
 from profitra.learning.learner import PerformanceLearner
 from profitra.market.analyst import MarketAnalyst
+from profitra.market.indicators import atr as atr_indicator
 from profitra.market.providers import MarketDataAggregator
 from profitra.market.scanner import MarketScanner, Opportunity
 from profitra.news.analyst import NewsAnalyst
 from profitra.news.sources import RSSNewsSource
 from profitra.portfolio.manager import PortfolioManager
 from profitra.risk.manager import RiskManager
+from profitra.risk.sizing import atr_position_size
 from profitra.strategies.base import TradeProposal
 from profitra.strategies.engine import StrategyEngine
+from profitra.strategies.pairs import PairAnalyzer
 from profitra.strategies.registry import StrategyRegistry
 
 logger = get_logger(__name__)
@@ -53,6 +59,7 @@ class ProfitRaApplication:
         self.ai = AICore(self.settings, self.bus)
         self.registry = StrategyRegistry()
         self.strategies = StrategyEngine(self.registry, self.bus)
+        self.pairs = PairAnalyzer(self.settings)
         self.backtester = Backtester(BacktestConfig(initial_capital=self.settings.initial_capital))
         self.auditor = PerformanceAuditor(self.bus)
         self.learner = PerformanceLearner(self.settings, self.bus)
@@ -148,6 +155,8 @@ class ProfitRaApplication:
                 prices = await self.portfolio.latest_prices()
                 tickers = {o.symbol: o.ticker for o in opportunities}
                 result["closed"] = await self._manage_positions(prices, tickers)
+                result["pairs"] = await self._process_pairs(prices, result)
+                result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
                 for opportunity in opportunities[:8]:
                     try:
                         await self._process_opportunity(opportunity, prices, result)
@@ -225,7 +234,7 @@ class ProfitRaApplication:
     async def _manage_positions(
         self, prices: dict[str, float], tickers: dict[str, object]
     ) -> int:
-        """Close paper positions on take-profit/stop-loss or a bearish signal."""
+        """ATR-based exits: target, stop, trailing stop and bearish confluence."""
         state = await self.portfolio.state(prices)
         closed = 0
         for position in state.positions:
@@ -239,13 +248,34 @@ class ProfitRaApplication:
                     })
                     continue
             entry = float(position["entry_price"]) or 0
-            if entry <= 0:
+            price = float(getattr(ticker, "last", 0))
+            if entry <= 0 or price <= 0:
                 continue
-            move_pct = (float(getattr(ticker, "last", 0)) - entry) / entry * 100
+            meta = dict(position.get("meta") or {})
+            atr = float(meta.get("atr") or 0)
+            move = price - entry
+            move_atr = move / atr if atr > 0 else 0.0
+            move_pct = move / entry * 100
+
+            highest = float(meta.get("highest_price") or max(entry, price))
+            if price > highest:
+                highest = price
+                async with session_scope() as session:
+                    row = await session.get(PositionRow, position["id"])
+                    if row is not None:
+                        row.meta = {**row.meta, "highest_price": highest}
+            trail_stop = highest - self.settings.atr_trail_mult * atr if atr > 0 else 0.0
+
             reason = ""
-            if move_pct >= self.settings.paper_take_profit_pct:
+            if atr > 0 and move_atr >= self.settings.atr_target_mult:
+                reason = "atr take profit"
+            elif atr > 0 and move_atr <= -self.settings.atr_stop_mult:
+                reason = "atr stop loss"
+            elif trail_stop > 0 and price > entry and price <= trail_stop:
+                reason = "atr trailing stop"
+            elif atr <= 0 and move_pct >= self.settings.paper_take_profit_pct:
                 reason = "take profit"
-            elif move_pct <= -self.settings.paper_stop_loss_pct:
+            elif atr <= 0 and move_pct <= -self.settings.paper_stop_loss_pct:
                 reason = "stop loss"
             elif position["symbol"] in tickers and any(
                 o.direction == "SHORT" for o in self.scanner.last_results
@@ -260,9 +290,128 @@ class ProfitRaApplication:
             if execution.fill is not None:
                 closed += 1
                 logger.info("paper position closed", extra={
-                    "symbol": position["symbol"], "reason": reason, "move_pct": round(move_pct, 3),
+                    "symbol": position["symbol"], "reason": reason,
+                    "move_atr": round(move_atr, 3),
                 })
         return closed
+
+    async def _manage_grid_entries(
+        self, prices: dict[str, float], tickers: dict[str, object]
+    ) -> int:
+        """Add up to N tranches when price moves against the entry by ATR offsets."""
+        if not self.settings.grid_enabled:
+            return 0
+        state = await self.portfolio.state(prices)
+        offsets = [float(x) for x in self.settings.grid_offsets.split(",") if x.strip()]
+        added = 0
+        for position in state.positions:
+            meta = dict(position.get("meta") or {})
+            grid_id = meta.get("grid_id")
+            if not grid_id or position["symbol"].startswith("PAIR"):
+                continue
+            tranche = int(meta.get("tranche") or 0)
+            atr = float(meta.get("atr") or 0)
+            if tranche >= min(self.settings.grid_max_tranches, len(offsets)) or atr <= 0:
+                continue
+            ticker = tickers.get(position["symbol"])
+            if ticker is None:
+                ticker = await self.data.get_ticker(position["symbol"])
+            price = float(getattr(ticker, "last", 0))
+            threshold = float(position["entry_price"]) - offsets[tranche] * atr
+            if price > threshold:
+                continue
+            instrument = await self._instrument(position["symbol"])
+            regime = str(meta.get("atr_regime") or "NORMAL")
+            sized = atr_position_size(
+                equity=state.total_equity, cash=state.cash,
+                risk_amount=self.risk.limits.adaptive_risk_amount(state.total_equity, regime) * 0.5,
+                price=price, atr=atr, stop_mult=self.settings.atr_stop_mult,
+                target_mult=self.settings.atr_target_mult,
+                max_position=self.risk.limits.adaptive_position(state.total_equity, regime),
+                min_order_size=instrument.get("min_order_size", 0.0),
+                fee_pct=instrument.get("fee_pct", 0.26),
+            )
+            if sized.amount <= 0:
+                continue
+            intent = OrderIntent(
+                symbol=position["symbol"], side="BUY", amount=sized.amount,
+                reference_price=price, mode=await self.lifecycle.effective_mode(),
+                stop_price=sized.stop_price, take_profit=sized.take_profit,
+                strategy_id="atr_grid", rationale=f"grid tranche {tranche + 1}",
+                meta={
+                    **meta, "tranche": tranche + 1, "atr": atr,
+                    "atr_regime": regime, "grid_add": True,
+                },
+            )
+            execution = await self.execution.submit(
+                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0)
+            )
+            added += int(execution.status in ("FILLED", "PARTIAL"))
+        return added
+
+    async def _process_pairs(self, prices: dict[str, float], result: dict[str, Any]) -> int:
+        """Open/close relative-value positions when the pair spread is stretched."""
+        if not self.settings.pairs_enabled:
+            return 0
+        signals = await self.pairs.scan(
+            lambda symbol, interval, limit: self.data.get_candles(symbol, interval, limit)
+        )
+        state = await self.portfolio.state(prices)
+        open_pairs = {
+            (p.get("meta") or {}).get("pair_id"): p
+            for p in state.positions if (p.get("meta") or {}).get("pair_id")
+        }
+        changed = 0
+        for signal in signals:
+            pair_id = f"{signal.symbol_a}:{signal.symbol_b}"
+            existing = open_pairs.get(pair_id)
+            if signal.action == "CLOSE":
+                if existing:
+                    ticker = await self.data.get_ticker(existing["symbol"])
+                    execution = await self.execution.close(
+                        existing["id"], ticker, reason="pair spread converged"
+                    )
+                    changed += int(execution.fill is not None)
+                continue
+            if existing or signal.action == "WAIT" or not signal.buy_symbol:
+                continue
+            symbol = signal.buy_symbol
+            ticker = await self.data.get_ticker(symbol)
+            candles = await self.data.get_candles(symbol, 60, 200)
+            atr_series = atr_indicator(
+                pd.Series([c.high for c in candles]), pd.Series([c.low for c in candles]),
+                pd.Series([c.close for c in candles]), self.settings.atr_period,
+            )
+            atr_value = float(atr_series.dropna().iloc[-1]) if not atr_series.dropna().empty else 0.0
+            atr_pct = state.total_equity and atr_value / ticker.last * 100 if ticker.last else 0
+            regime = self.risk.limits.regime(float(atr_pct))
+            instrument = await self._instrument(symbol)
+            sized = atr_position_size(
+                equity=state.total_equity, cash=state.cash,
+                risk_amount=self.risk.limits.adaptive_risk_amount(state.total_equity, regime),
+                price=ticker.last, atr=atr_value,
+                stop_mult=self.settings.atr_stop_mult, target_mult=self.settings.atr_target_mult,
+                max_position=self.risk.limits.adaptive_position(state.total_equity, regime),
+                min_order_size=instrument.get("min_order_size", 0.0),
+                fee_pct=instrument.get("fee_pct", 0.26),
+            )
+            if sized.amount <= 0:
+                continue
+            intent = OrderIntent(
+                symbol=symbol, side="BUY", amount=sized.amount,
+                reference_price=ticker.last, mode=await self.lifecycle.effective_mode(),
+                stop_price=sized.stop_price, take_profit=sized.take_profit,
+                strategy_id="pairs_zscore", rationale=signal.reason,
+                meta={
+                    "pair_id": pair_id, "zscore": signal.zscore,
+                    "atr": atr_value, "atr_pct": atr_pct, "atr_regime": regime,
+                },
+            )
+            execution = await self.execution.submit(
+                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0)
+            )
+            changed += int(execution.status in ("FILLED", "PARTIAL"))
+        return changed
 
     async def _process_opportunity(
         self, opportunity: Opportunity, prices: dict[str, float], result: dict[str, Any]
@@ -299,8 +448,18 @@ class ProfitRaApplication:
         if opportunity.ticker.spread_pct > max_spread:
             logger.info("skipped by learned spread rule", extra={"symbol": opportunity.symbol})
             return
+        candles = await self.data.get_candles(opportunity.symbol, 60, 200)
+        atr_series = atr_indicator(
+            pd.Series([c.high for c in candles]),
+            pd.Series([c.low for c in candles]),
+            pd.Series([c.close for c in candles]),
+            self.settings.atr_period,
+        )
+        atr_value = float(atr_series.dropna().iloc[-1]) if not atr_series.dropna().empty else 0.0
+        atr_pct = opportunity.analysis.indicators.get("atr_pct", 2.0)
+        regime = self.risk.limits.regime(float(atr_pct))
         proposals = await self.strategies.propose(
-            opportunity.symbol, await self.data.get_candles(opportunity.symbol, 60, 200),
+            opportunity.symbol, candles,
             ai_direction=hypothesis.direction,
             min_consensus=(
                 self.settings.paper_consensus_min if effective_mode == "PAPER" else 0.45
@@ -334,22 +493,40 @@ class ProfitRaApplication:
                         extra={"symbol": opportunity.symbol})
             return
         instrument = await self._instrument(opportunity.symbol)
-        position_pct = (
-            self.settings.paper_position_pct if effective_mode == "PAPER" else 0.05
+        state = await self.portfolio.state(prices)
+        equity = state.total_equity
+        risk_budget = self.risk.limits.adaptive_risk_amount(equity, regime)
+        max_position = self.risk.limits.adaptive_position(equity, regime)
+        sized = atr_position_size(
+            equity=equity, cash=state.cash, risk_amount=risk_budget,
+            price=opportunity.ticker.last, atr=atr_value,
+            stop_mult=self.settings.atr_stop_mult,
+            target_mult=self.settings.atr_target_mult,
+            max_position=max_position,
+            min_order_size=instrument.get("min_order_size", 0.0),
+            fee_pct=instrument.get("fee_pct", 0.26),
         )
-        amount = self._position_size(await self.portfolio.cash(), proposal.strength,
-                                     opportunity.ticker.last, instrument, position_pct)
+        if sized.amount <= 0:
+            logger.info("ATR sizing rejected entry", extra={
+                "symbol": opportunity.symbol, "reason": sized.reason,
+            })
+            return
         intent = OrderIntent(
-            symbol=opportunity.symbol, side=proposal.side, amount=amount,
+            symbol=opportunity.symbol, side=proposal.side, amount=sized.amount,
             reference_price=opportunity.ticker.last, mode=await self.lifecycle.effective_mode(),
+            stop_price=sized.stop_price if proposal.side == "BUY" else 0,
+            take_profit=sized.take_profit if proposal.side == "BUY" else 0,
             strategy_id=",".join(proposal.strategies), rationale=" | ".join(proposal.reasons),
             meta={
-                "atr_pct": opportunity.analysis.indicators.get("atr_pct", 2.0),
+                "atr": atr_value, "atr_pct": atr_pct, "atr_regime": regime,
+                "atr_stop": sized.stop_price, "atr_target": sized.take_profit,
                 "confidence": hypothesis.confidence,
                 "score": opportunity.analysis.score,
                 "spread_pct": opportunity.ticker.spread_pct,
                 "ai_direction": hypothesis.direction,
                 "exploratory": proposal.strategies == ("quant_exploration",),
+                "grid_id": uuid4().hex if self.settings.grid_enabled else "",
+                "tranche": 0,
             },
         )
         execution = await self.execution.submit(

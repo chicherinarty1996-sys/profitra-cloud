@@ -39,7 +39,10 @@ jobs:
           PROFITRA_DATABASE_URL: ${{ secrets.PROFITRA_DATABASE_URL }}
           PROFITRA_API_TOKEN: ${{ secrets.PROFITRA_API_TOKEN }}
           PROFITRA_TELEGRAM_ALLOWED_USER_IDS: ${{ secrets.PROFITRA_TELEGRAM_ALLOWED_USER_IDS }}
-          PROFITRA_LLM_PROVIDER_ORDER: ${{ secrets.PROFITRA_LLM_PROVIDER_ORDER }}
+          # LLM endpoints are unreachable from the Russian function; skip the
+          # failing calls so the 10-minute cycle stays fast and within free tier.
+          PROFITRA_LLM_PROVIDER_ORDER: 'none'
+          PROFITRA_LLM_TIMEOUT_SECONDS: '2'
           PROFITRA_LLM_MODEL: ${{ secrets.PROFITRA_LLM_MODEL }}
           PROFITRA_GEMINI_MODEL: ${{ secrets.PROFITRA_GEMINI_MODEL }}
           PROFITRA_OPENROUTER_MODEL: ${{ secrets.PROFITRA_OPENROUTER_MODEL }}

@@ -51,7 +51,12 @@ class BybitPublicProvider:
                 ) from exc
             except httpx.HTTPError as exc:
                 raise ProviderUnavailableError(f"Bybit request failed: {exc.__class__.__name__}") from exc
-            body = response.json()
+            try:
+                body = response.json()
+            except ValueError as exc:
+                raise ProviderUnavailableError(
+                    f"Bybit proxy returned non-JSON ({response.status_code}): {response.text[:160]}"
+                ) from exc
             if int(body.get("retCode", -1)) != 0:
                 raise DataError(f"Bybit error: {str(body.get('retMsg'))[:150]}")
             result = dict(body.get("result") or {})

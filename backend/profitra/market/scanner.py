@@ -70,7 +70,7 @@ class MarketScanner:
             and str(item["symbol"]).split("/")[1] in ("USD", "USDT", "EUR")
             and ".d" not in str(item["symbol"])
         ]
-        tickers = await self.data.get_tickers(candidates[:100])
+        tickers = await self.data.get_tickers(candidates[:60])
         liquid = [t for t in tickers if t.volume_24h >= min_volume_24h and t.ask > 0]
         liquid.sort(key=lambda t: t.volume_24h, reverse=True)
         return liquid[:limit or self.settings.market_universe_size]

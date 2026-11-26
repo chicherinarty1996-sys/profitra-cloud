@@ -99,7 +99,7 @@ def _wait(client: httpx.Client, operation: dict) -> dict:
         if operation.get("error"):
             raise SystemExit(f"Yandex API error: {operation['error']}")
         return operation
-    for _ in range(60):
+    for _ in range(450):  # image builds with pandas/numpy can take several minutes
         current = client.get(
             f"https://operation.api.cloud.yandex.net/operations/{operation_id}"
         ).json()

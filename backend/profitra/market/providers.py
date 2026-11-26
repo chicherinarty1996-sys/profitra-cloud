@@ -271,15 +271,20 @@ class CoinbasePublicProvider:
         )
 
     async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
+        """Fetch tickers concurrently — sequential calls make the cycle too slow."""
         out: list[Ticker] = []
-        for symbol in symbols[:60]:
-            try:
-                out.append(await self.get_ticker(symbol))
-            except Exception as exc:  # noqa: BLE001 - skip unsupported products
-                logger.debug("coinbase ticker skipped", extra={
-                    "symbol": symbol, "error": str(exc)[:100],
-                })
-                continue
+        semaphore = asyncio.Semaphore(10)
+
+        async def one(symbol: str) -> None:
+            async with semaphore:
+                try:
+                    out.append(await self.get_ticker(symbol))
+                except Exception as exc:  # noqa: BLE001 - skip unsupported products
+                    logger.debug("coinbase ticker skipped", extra={
+                        "symbol": symbol, "error": str(exc)[:100],
+                    })
+
+        await asyncio.gather(*(one(symbol) for symbol in symbols[:60]))
         return out
 
     async def list_instruments(self) -> list[dict[str, Any]]:

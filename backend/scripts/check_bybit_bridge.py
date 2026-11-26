@@ -23,7 +23,7 @@ async def main() -> None:
         print(f"BRIDGE_OK coins={len(balances)} nonzero={sum(1 for v in balances.values() if v > 0)}")
     except Exception as exc:  # noqa: BLE001 - report and fail the CI check
         print(f"BRIDGE_FAIL {type(exc).__name__}: {str(exc)[:150]}")
-        raise SystemExit(1)
+        raise SystemExit(1) from exc
     finally:
         await adapter.close()
 

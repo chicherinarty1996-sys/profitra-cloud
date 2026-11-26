@@ -46,9 +46,25 @@ class BybitPrivateAdapter:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
         self._orders: dict[str, dict[str, Any]] = {}
+        self._time_offset_ms = 0
+        self._time_synced = False
+
+    async def _sync_time(self) -> None:
+        if self._time_synced:
+            return
+        try:
+            response = await self._client.get(f"{self.base}/v5/market/time")
+            payload = response.json()
+            server_ms = int((payload.get("result") or {}).get("timeNano", 0)) // 1_000_000
+            if server_ms:
+                self._time_offset_ms = server_ms - int(time.time() * 1000)
+        except Exception as exc:  # noqa: BLE001 - fall back to local clock
+            logger.debug("Bybit time sync failed", extra={"error": str(exc)[:100]})
+        finally:
+            self._time_synced = True
 
     def _sign(self, query: str = "", body: str = "") -> dict[str, str]:
-        timestamp = str(int(time.time() * 1000))
+        timestamp = str(int(time.time() * 1000) + self._time_offset_ms)
         payload = timestamp + self._key + self.RECV_WINDOW + (query or body)
         signature = hmac.new(
             self._secret.encode(), payload.encode(), hashlib.sha256
@@ -67,6 +83,7 @@ class BybitPrivateAdapter:
     ) -> dict[str, Any]:
         if not self.enabled:
             raise OrderError("Bybit private adapter is disabled (LIVE not approved or keys missing)")
+        await self._sync_time()
         query = urlencode(params) if params else ""
         body_text = json.dumps(body, separators=(",", ":")) if body else ""
         url = f"{self.base}{path}" + (f"?{query}" if query else "")

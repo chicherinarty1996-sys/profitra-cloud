@@ -101,12 +101,26 @@ class MarketScanner:
                     symbols = list(self.settings.kraken_pair_list)
             opportunities: list[Opportunity] = []
             errors: list[str] = []
+            candle_map: dict[str, list] = {}
+
+            async def load_candles(symbol: str) -> None:
+                try:
+                    candle_map[symbol] = await self.data.get_candles(
+                        symbol, interval_minutes=60, limit=200
+                    )
+                except Exception as exc:  # noqa: BLE001 - handled by _scan_one
+                    logger.debug("candles prefetch failed", extra={
+                        "symbol": symbol, "error": str(exc)[:100],
+                    })
+
+            await asyncio.gather(*(load_candles(symbol) for symbol in symbols))
 
             for symbol in symbols:
                 try:
                     opportunity = await self._scan_one(
                         symbol, min_score, min_confidence, min_volume_24h,
                         ticker=ticker_map.get(symbol),
+                        candles=candle_map.get(symbol),
                     )
                     if opportunity is not None:
                         opportunities.append(opportunity)
@@ -132,10 +146,11 @@ class MarketScanner:
 
     async def _scan_one(
         self, symbol: str, min_score: float, min_confidence: float, min_volume: float,
-        *, ticker: Ticker | None = None,
+        *, ticker: Ticker | None = None, candles: list | None = None,
     ) -> Opportunity | None:
         ticker = ticker or await self.data.get_ticker(symbol)
-        candles = await self.data.get_candles(symbol, interval_minutes=60, limit=200)
+        if candles is None:
+            candles = await self.data.get_candles(symbol, interval_minutes=60, limit=200)
         if len(candles) < 20:
             raise DataError(f"insufficient history for {symbol}: {len(candles)} candles")
         analysis = self.analyst.analyze(symbol, candles, ticker)

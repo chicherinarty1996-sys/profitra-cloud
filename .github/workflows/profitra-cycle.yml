@@ -29,6 +29,18 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt
 
+      - name: Check Bybit relay (read-only, no orders)
+        if: ${{ vars.PROFITRA_BYBIT_BRIDGE_URL != '' }}
+        continue-on-error: true
+        working-directory: backend
+        env:
+          PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
+          PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}
+          PROFITRA_BYBIT_API_SECRET: ${{ secrets.PROFITRA_BYBIT_API_SECRET }}
+          PROFITRA_BYBIT_BRIDGE_URL: ${{ vars.PROFITRA_BYBIT_BRIDGE_URL }}
+          PROFITRA_BYBIT_BRIDGE_TOKEN: ${{ secrets.PROFITRA_BYBIT_BRIDGE_TOKEN }}
+        run: python scripts/check_bybit_bridge.py
+
       - name: Run analysis cycle and publish state
         working-directory: backend
         env:

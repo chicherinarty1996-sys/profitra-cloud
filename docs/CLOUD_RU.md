@@ -159,6 +159,15 @@ PAPER, а бот показывает список закрытых ворот.
 В веб-интерфейсе: Settings → «Торговый режим», раздел Self-Learning и статус
 симуляции на Dashboard.
 
+## Биржа для РФ
+
+Kraken официально запрещает Россию (Prohibited Regions, условия от 24.11.2026),
+поэтому публичные данные и будущее исполнение переведены на **Bybit**:
+`PROFITRA_EXCHANGE_PUBLIC=bybit`, `PROFITRA_EXCHANGE_PRIVATE=bybit`. Ключи
+Bybit — только с правом торговли, без вывода; хранятся в `.secrets/bybit.env`
+(шаблон `config/bybit.env.example`) и GitHub Secrets. Testnet включается
+флагом `PROFITRA_BYBIT_TESTNET=true`.
+
 ## Развёрнутый экземпляр
 
 - Репозиторий: `https://github.com/chicherinarty1996-sys/profitra-cloud` (приватный)

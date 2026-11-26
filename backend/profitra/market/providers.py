@@ -298,7 +298,15 @@ class MarketDataAggregator:
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.primary = primary or KrakenPublicProvider(self.settings)
+        if primary is None:
+            from profitra.market.bybit_provider import BybitPublicProvider
+
+            primary = (
+                BybitPublicProvider(self.settings)
+                if self.settings.exchange_public == "bybit"
+                else KrakenPublicProvider(self.settings)
+            )
+        self.primary = primary
         self.fallback = fallback or CoinbasePublicProvider()
         self.active_source = self.primary.name
 

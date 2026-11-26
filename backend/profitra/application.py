@@ -24,6 +24,7 @@ from profitra.db.backup import BackupManager
 from profitra.db.base import create_tables, init_engine, session_scope
 from profitra.db.models import Position as PositionRow
 from profitra.db.repositories import StateRepository
+from profitra.exchanges.bybit import BybitPrivateAdapter
 from profitra.exchanges.kraken import KrakenPrivateAdapter
 from profitra.execution.engine import ExecutionEngine
 from profitra.execution.models import OrderIntent
@@ -66,7 +67,7 @@ class ProfitRaApplication:
         self.portfolio = PortfolioManager(self.settings, self.bus)
         self.risk = RiskManager(self.settings, self.lifecycle, self.bus)
         self.paper = PaperTradingSimulator(settings=self.settings)
-        self.exchange: KrakenPrivateAdapter | None = None
+        self.exchange: KrakenPrivateAdapter | BybitPrivateAdapter | None = None
         self.execution = ExecutionEngine(
             self.risk, self.portfolio, self.bus, self.settings, self.paper, self.exchange
         )
@@ -96,9 +97,17 @@ class ProfitRaApplication:
             # read from the environment and must be trade-only, never withdraw.
             eligibility = await self.lifecycle.live_eligibility()
             if eligibility["eligible"]:
-                self.exchange = KrakenPrivateAdapter(enabled=True)
+                if self.settings.exchange_private == "bybit":
+                    self.exchange = BybitPrivateAdapter(
+                        enabled=True, testnet=self.settings.bybit_testnet,
+                    )
+                else:
+                    self.exchange = KrakenPrivateAdapter(enabled=True)
                 self.execution.exchange = self.exchange
-                logger.warning("LIVE adapter enabled by owner approval")
+                logger.warning("LIVE adapter enabled by owner approval", extra={
+                    "exchange": self.settings.exchange_private,
+                    "testnet": getattr(self.exchange, "testnet", False),
+                })
             else:
                 logger.error("LIVE mode requested but gates are closed", extra={"gates": eligibility})
         self._register_health_checks()

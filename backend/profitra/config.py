@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     initial_capital: float = 1000.0
     quote_currency: str = "USD"
 
+    # Exchange routing
+    exchange_public: str = "bybit"
+    exchange_private: str = "bybit"
+    bybit_testnet: bool = False
+    bybit_api_key: str = ""
+    bybit_api_secret: str = ""
+    bybit_category: str = "spot"
+
     # Market data
     kraken_enabled: bool = True
     kraken_pairs: str = "XBT/USD,ETH/USD,SOL/USD"
@@ -206,6 +214,9 @@ class Settings(BaseSettings):
             "live_trading_enabled": self.live_trading_enabled,
             "quote_currency": self.quote_currency,
             "kraken_enabled": self.kraken_enabled,
+            "exchange_public": self.exchange_public,
+            "exchange_private": self.exchange_private,
+            "bybit_testnet": self.bybit_testnet,
             "llm_provider": self.llm_provider.value,
             "llm_model": self.llm_model,
             "risk_limits": {

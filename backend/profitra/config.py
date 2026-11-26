@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     market_universe_auto: bool = True
     market_universe_size: int = 24
     market_candidates_per_cycle: int = 16
+    max_opportunities_per_cycle: int = 8
     market_scan_interval_seconds: int = 300
     kraken_requests_per_minute: int = 20
 

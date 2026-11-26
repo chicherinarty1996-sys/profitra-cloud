@@ -70,7 +70,7 @@ class MarketScanner:
             and str(item["symbol"]).split("/")[1] in ("USD", "USDT", "EUR")
             and ".d" not in str(item["symbol"])
         ]
-        tickers = await self.data.get_tickers(candidates[:60])
+        tickers = await self.data.get_tickers(candidates[:20])
         liquid = [t for t in tickers if t.volume_24h >= min_volume_24h and t.ask > 0]
         liquid.sort(key=lambda t: t.volume_24h, reverse=True)
         return liquid[:limit or self.settings.market_universe_size]
@@ -106,7 +106,7 @@ class MarketScanner:
             async def load_candles(symbol: str) -> None:
                 try:
                     candle_map[symbol] = await self.data.get_candles(
-                        symbol, interval_minutes=60, limit=200
+                        symbol, interval_minutes=60, limit=80
                     )
                 except Exception as exc:  # noqa: BLE001 - handled by _scan_one
                     logger.debug("candles prefetch failed", extra={
@@ -150,7 +150,7 @@ class MarketScanner:
     ) -> Opportunity | None:
         ticker = ticker or await self.data.get_ticker(symbol)
         if candles is None:
-            candles = await self.data.get_candles(symbol, interval_minutes=60, limit=200)
+            candles = await self.data.get_candles(symbol, interval_minutes=60, limit=80)
         if len(candles) < 20:
             raise DataError(f"insufficient history for {symbol}: {len(candles)} candles")
         analysis = self.analyst.analyze(symbol, candles, ticker)

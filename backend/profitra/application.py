@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -164,22 +166,42 @@ class ProfitRaApplication:
                 min_score = (
                     self.settings.paper_min_opportunity_score if use_paper_params else 0.35
                 )
+                profile = os.getenv("PROFITRA_PROFILE") == "1"
+                clock = time.perf_counter
+                t0 = clock()
                 opportunities = await self.scanner.scan(force=True, min_score=min_score)
                 result["opportunities"] = len(opportunities)
+                if profile:
+                    print(f"PROFILE scan {clock() - t0:.1f}", flush=True)
+                t0 = clock()
                 prices = await self.portfolio.latest_prices()
                 tickers = {o.symbol: o.ticker for o in opportunities}
                 result["closed"] = await self._manage_positions(prices, tickers)
+                if profile:
+                    print(f"PROFILE manage {clock() - t0:.1f}", flush=True)
+                t0 = clock()
                 result["pairs"] = await self._process_pairs(prices, result)
                 result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
-                for opportunity in opportunities[:8]:
+                if profile:
+                    print(f"PROFILE pairs_grid {clock() - t0:.1f}", flush=True)
+                t0 = clock()
+                cycle_state = await self.portfolio.state(prices)
+                for opportunity in opportunities[:self.settings.max_opportunities_per_cycle]:
                     try:
-                        await self._process_opportunity(opportunity, prices, result)
+                        await self._process_opportunity(opportunity, prices, result, state=cycle_state)
                     except ProfitRaError as exc:
                         result["errors"].append(exc.public())
                     except Exception as exc:  # noqa: BLE001 - isolate per-symbol failures
                         result["errors"].append({"message": str(exc)[:200]})
+                if profile:
+                    print(f"PROFILE proposals {clock() - t0:.1f}", flush=True)
+                t0 = clock()
                 await self.portfolio.snapshot(prices)
+                if profile:
+                    print(f"PROFILE snapshot {clock() - t0:.1f}", flush=True)
                 learning = await self.learner.run()
+                if profile:
+                    print(f"PROFILE learn {clock() - t0:.1f}", flush=True)
                 result["learning"] = {
                     "status": learning.status,
                     "lessons": len(learning.lessons),
@@ -428,7 +450,8 @@ class ProfitRaApplication:
         return changed
 
     async def _process_opportunity(
-        self, opportunity: Opportunity, prices: dict[str, float], result: dict[str, Any]
+        self, opportunity: Opportunity, prices: dict[str, float], result: dict[str, Any],
+        state: object | None = None,
     ) -> None:
         if opportunity.direction == "SHORT":
             # Spot-only: SHORT is an exit signal, never a new short position.
@@ -511,7 +534,8 @@ class ProfitRaApplication:
                         extra={"symbol": opportunity.symbol})
             return
         instrument = await self._instrument(opportunity.symbol)
-        state = await self.portfolio.state(prices)
+        if state is None:
+            state = await self.portfolio.state(prices)
         equity = state.total_equity
         risk_budget = self.risk.limits.adaptive_risk_amount(equity, regime) * 0.70
         max_position = self.risk.limits.adaptive_position(equity, regime)

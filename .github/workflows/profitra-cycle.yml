@@ -4,8 +4,10 @@ name: PROFITRA cloud cycle
 # Private repositories include 2,000 free Linux minutes/month; a 30-minute
 # schedule with ~1-2 minute jobs stays within that allowance. Public repos are unlimited.
 on:
-  schedule:
-    - cron: '*/30 * * * *'
+  # Scheduling moved to a Yandex Cloud Functions timer (profitra-cycle-10m).
+  # Keep manual runs for diagnostics only.
+  # schedule:
+  #   - cron: '*/30 * * * *'
   workflow_dispatch:
 
 concurrency:

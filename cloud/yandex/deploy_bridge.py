@@ -119,12 +119,15 @@ def _package() -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _find_function(client: httpx.Client, folder_id: str) -> str | None:
+def _find_function(
+    client: httpx.Client, folder_id: str, name: str | None = None
+) -> str | None:
     listing = client.get(
         f"{FUNCTIONS_API}/functions", params={"folderId": folder_id}
     ).json()
+    wanted = name or FUNCTION_NAME
     for item in listing.get("functions") or []:
-        if item.get("name") == FUNCTION_NAME:
+        if item.get("name") == wanted:
             return str(item["id"])
     return None
 

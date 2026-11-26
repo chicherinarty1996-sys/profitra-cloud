@@ -72,7 +72,10 @@ def _package() -> str:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(SOURCE / "handler.py", arcname="handler.py")
-        archive.write(BACKEND / "requirements.txt", arcname="requirements.txt")
+        archive.write(
+            Path(__file__).resolve().parent / "requirements_cycle.txt",
+            arcname="requirements.txt",
+        )
         package = BACKEND / "profitra"
         for path in package.rglob("*.py"):
             archive.write(path, arcname=str(path.relative_to(BACKEND)).replace("\\", "/"))
@@ -149,7 +152,7 @@ def main() -> None:
             "runtime": "python312",
             "entrypoint": "handler.handler",
             "resources": {"memory": "268435456"},
-            "executionTimeout": "120s",
+            "executionTimeout": "600s",
             "environment": _environment(),
             "content": _package(),
         },

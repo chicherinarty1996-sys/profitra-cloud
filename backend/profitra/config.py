@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # Market data
     manual_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
     market_universe_auto: bool = True
-    market_universe_size: int = 24
+    market_universe_size: int = 0  # 0 = use every liquid pair from the exchange
     market_candidates_per_cycle: int = 16
     max_opportunities_per_cycle: int = 8
     market_scan_interval_seconds: int = 300

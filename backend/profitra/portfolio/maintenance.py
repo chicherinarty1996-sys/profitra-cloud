@@ -1,7 +1,8 @@
-"""Owner-requested reset of PAPER trading history and capital."""
+"""Paper-state maintenance: resets and bounded candle retention."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete
@@ -11,6 +12,7 @@ from profitra.db.base import session_scope
 from profitra.db.models import (
     ActivityLog,
     LearningLesson,
+    MarketCandle,
     PaperOrder,
     PortfolioSnapshot,
     Position,
@@ -46,3 +48,13 @@ async def reset_paper_state(new_capital: float | None = None) -> dict[str, Any]:
         "mode": "PAPER", "new_capital": capital,
         "currency": settings.quote_currency, "removed": removed,
     }
+
+
+async def prune_old_candles(days: int = 14) -> int:
+    """Keep the free Postgres tier from filling up with hourly candles."""
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    async with session_scope() as session:
+        result = await session.execute(
+            delete(MarketCandle).where(MarketCandle.open_time < cutoff)
+        )
+        return int(result.rowcount or 0)

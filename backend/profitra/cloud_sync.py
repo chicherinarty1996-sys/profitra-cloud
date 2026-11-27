@@ -37,6 +37,7 @@ from profitra.db.models import (
 from profitra.db.models import (
     Strategy as StrategyRow,
 )
+from profitra.portfolio.maintenance import prune_old_candles
 
 logger = get_logger(__name__)
 
@@ -346,6 +347,7 @@ async def run_once() -> dict[str, Any]:
     commands: list[dict[str, Any]] = []
     published = False
     try:
+        await prune_old_candles(days=14)
         if d1:
             commands = await process_commands(app, d1)
         cycle = await app.cycle()

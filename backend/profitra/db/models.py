@@ -98,6 +98,7 @@ class MarketCandle(Base):
     __table_args__ = (
         UniqueConstraint("instrument_id", "interval", "open_time", name="uq_candle"),
         Index("ix_candle_lookup", "instrument_id", "interval", "open_time"),
+        Index("ix_candle_time", "open_time"),
     )
 
 

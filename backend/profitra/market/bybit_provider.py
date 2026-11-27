@@ -81,7 +81,7 @@ class BybitPublicProvider:
     async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
         """One batch call returns all spot tickers; filter locally."""
         result = await self._get("tickers", {"category": self.settings.bybit_category})
-        wanted = {exchange_symbol(s, "bybit") for s in symbols[:100]}
+        wanted = {exchange_symbol(s, "bybit") for s in symbols}
         out: list[Ticker] = []
         for row in result.get("list") or []:
             if wanted and row.get("symbol") not in wanted:

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-_BASE_ALIASES = {"XBT": "BTC", "BTC": "BTC", "ETH": "ETH", "SOL": "SOL"}
+_BASE_ALIASES = {"BTC": "BTC", "ETH": "ETH", "SOL": "SOL"}
 _QUOTE_ALIASES = {"USDT": "USDT", "USDC": "USDC", "EUR": "EUR", "USD": "USD"}
 
 
 def canonical_symbol(symbol: str) -> str:
-    """Normalise XBT/USD and BTCUSDT into a single BASE/QUOTE form."""
+    """Normalise BTCUSDT or BTC/USDT into a single BASE/QUOTE form."""
     text = symbol.upper().replace("-", "/").replace("_", "/")
     if "/" not in text:
         for quote in ("USDT", "USDC", "USD", "EUR"):
@@ -27,12 +27,6 @@ def canonical_symbol(symbol: str) -> str:
 def exchange_symbol(symbol: str, exchange: str = "bybit") -> str:
     canonical = canonical_symbol(symbol)
     base, quote = canonical.split("/", 1)
-    if exchange == "kraken":
-        mapped_base = "XBT" if base == "BTC" else base
-        return f"{mapped_base}{quote}"
-    if exchange == "coinbase":
-        mapped_base = "BTC" if base == "BTC" else base
-        return f"{mapped_base}-{quote}"
     # Bybit has no fiat-spot USD pairs; USDT is the quote for BTC/ETH/SOL.
     bybit_quote = "USDT" if quote == "USD" else quote
     return f"{base}{bybit_quote}"

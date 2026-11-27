@@ -12,7 +12,8 @@ from profitra.core.errors import DataError, ProviderUnavailableError
 from profitra.core.logging import get_logger
 from profitra.core.utils import retry_async, safe_float
 from profitra.exchanges.symbols import exchange_symbol, from_exchange_symbol
-from profitra.market.providers import Candle, Ticker, TokenBucket, _TTLCache
+from profitra.market.providers import Candle, Ticker, _TTLCache
+from profitra.market.ratelimit import TokenBucket
 
 logger = get_logger(__name__)
 
@@ -28,7 +29,7 @@ class BybitPublicProvider:
     def __init__(self, settings: Settings | None = None, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings or get_settings()
         self._cache = _TTLCache()
-        self._bucket = TokenBucket(max(self.settings.kraken_requests_per_minute, 20))
+        self._bucket = TokenBucket(max(self.settings.bybit_requests_per_minute, 20))
         self.base = self.settings.bybit_public_proxy or self.BASE
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))

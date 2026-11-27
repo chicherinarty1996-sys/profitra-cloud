@@ -189,7 +189,7 @@ class LiveOrder(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     intent_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
-    exchange: Mapped[str] = mapped_column(String(32), default="kraken", nullable=False)
+    exchange: Mapped[str] = mapped_column(String(32), default="bybit", nullable=False)
     exchange_order_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     instrument: Mapped[str] = mapped_column(String(32), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)

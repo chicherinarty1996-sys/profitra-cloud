@@ -158,8 +158,8 @@ TOP-6; на каждый цикл загружаются свечи только
 
 ## Биржа для РФ
 
-Kraken официально запрещает Россию (Prohibited Regions, условия от 24.11.2026),
-поэтому публичные данные и будущее исполнение переведены на **Bybit**:
+Единая биржа платформы — **Bybit**: публичные данные и будущее исполнение
+одновременно:
 `PROFITRA_EXCHANGE_PUBLIC=bybit`, `PROFITRA_EXCHANGE_PRIVATE=bybit`. Ключи
 Bybit — только с правом торговли, без вывода; хранятся в `.secrets/bybit.env`
 (шаблон `config/bybit.env.example`) и GitHub Secrets. Testnet включается

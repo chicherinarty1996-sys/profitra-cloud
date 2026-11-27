@@ -90,7 +90,7 @@ async def test_short_selling_and_duplicates_blocked(bus):
 async def test_risk_reducing_close_is_allowed(bus):
     risk = await make_risk(bus)
     ctx = await base_context(
-        positions=[{"symbol": "XBT/USD", "amount": 0.1, "entry_price": 100.0}],
+        positions=[{"symbol": "BTC/USDT", "amount": 0.1, "entry_price": 100.0}],
         cash=100.0,
     )
     decision = await risk.evaluate(

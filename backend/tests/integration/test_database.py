@@ -17,15 +17,15 @@ async def test_instruments_candles_and_snapshots_roundtrip():
     async with session_scope() as session:
         repo = MarketRepository(session)
         instrument = await repo.upsert_instrument({
-            "exchange": "kraken", "symbol": "XBT/USD", "base": "XBT", "quote": "USD",
+            "exchange": "bybit", "symbol": "BTC/USDT", "base": "BTC", "quote": "USDT",
         })
         assert instrument.id is not None
         candles = make_candles(30)
-        added = await repo.save_candles("XBT/USD", 60, [c.as_dict() for c in candles])
+        added = await repo.save_candles("BTC/USDT", 60, [c.as_dict() for c in candles])
         assert added == 30
-        again = await repo.save_candles("XBT/USD", 60, [c.as_dict() for c in candles])
+        again = await repo.save_candles("BTC/USDT", 60, [c.as_dict() for c in candles])
         assert again == 0  # idempotent
-        loaded = await repo.candles("XBT/USD", 60)
+        loaded = await repo.candles("BTC/USDT", 60)
         assert len(loaded) == 30
     async with session_scope() as session:
         rows = (await session.scalars(select(MarketCandle))).all()

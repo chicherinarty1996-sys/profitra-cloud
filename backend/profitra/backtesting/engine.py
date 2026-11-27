@@ -13,7 +13,7 @@ from profitra.strategies.base import Strategy
 @dataclass(frozen=True, slots=True)
 class BacktestConfig:
     initial_capital: float = 1000.0
-    fee_pct: float = 0.26  # percent per side, Kraken taker approximation
+    fee_pct: float = 0.10  # percent per side, Bybit spot taker approximation
     slippage_pct: float = 0.05
     spread_pct: float = 0.02
     position_pct: float = 0.5  # fraction of equity committed per trade

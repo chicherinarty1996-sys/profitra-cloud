@@ -72,10 +72,10 @@ async def test_queued_commands_are_applied_and_marked_done():
 def test_bot_formatting_respects_owner_allow_list():
     payload = {
         "system/status": {"system": {"status": "RUNNING", "trading_mode": "PAPER"},
-                          "scanner": {"active_source": "kraken"}},
+                          "scanner": {"active_source": "bybit"}},
         "portfolio": {"total_equity": 1000, "currency": "USD", "cash": 900,
                       "positions_value": 100, "realized_pnl": 0, "unrealized_pnl": 0},
-        "markets/prices": {"XBT/USD": 50000},
+        "markets/prices": {"BTC/USDT": 50000},
         "market/opportunities": [],
     }
     denied, cmd, _ = formatting.handle_command("/stop", payload, allowed=False)
@@ -122,7 +122,7 @@ def test_bot_formatting_respects_owner_allow_list():
     assert "Возможностей" in scan_reply
 
     report = formatting.format_trade_event({
-        "kind": "CLOSE", "symbol": "XBT/USD", "amount": 0.01,
+        "kind": "CLOSE", "symbol": "BTC/USDT", "amount": 0.01,
         "price": 61000, "fee": 0.2, "pnl": 12.5,
         "payload": json.dumps({"entry_price": 60000, "pnl_pct": 2.1}),
     })

@@ -19,7 +19,7 @@ NEGATIVE = ("crash", "plunge", "bearish", "decline", "loss", "reject", "hack", "
             "lawsuit", "ban", "selloff", "drop", "weak", "negative", "risk", "fall")
 
 SYMBOL_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "XBT/USD": ("bitcoin", "btc", "xbt"),
+    "BTC/USDT": ("bitcoin", "btc", "xbt"),
     "ETH/USD": ("ethereum", "eth", "ether"),
     "SOL/USD": ("solana", "sol"),
 }

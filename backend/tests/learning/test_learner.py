@@ -13,7 +13,7 @@ from profitra.learning.learner import PerformanceLearner
 async def _closed_trade(index: int, **overrides) -> Trade:
     now = utcnow()
     data = {
-        "id": f"lesson-trade-{index}", "mode": "PAPER", "instrument": "XBT/USD",
+        "id": f"lesson-trade-{index}", "mode": "PAPER", "instrument": "BTC/USDT",
         "side": "BUY", "amount": 0.01, "entry_price": 100.0, "exit_price": 99.0,
         "entry_fee": 0.01, "exit_fee": 0.01, "pnl": -1.0, "pnl_pct": -1.0,
         "opened_at": now, "closed_at": now,

@@ -1,8 +1,7 @@
 """Market data providers.
 
-All endpoints used here are public and keyless. Bybit is the single active
-source; legacy Kraken helpers remain for local experiments only. Provider
-selection is recorded so every stored price can be traced to its origin.
+All endpoints used here are public and keyless. Bybit is the single source.
+Provider selection is recorded so every stored price can be traced to its origin.
 """
 
 from __future__ import annotations
@@ -11,16 +10,12 @@ import asyncio
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Protocol
-
-import httpx
 
 from profitra.config import Settings, get_settings
 from profitra.core.errors import DataError, ProviderUnavailableError
 from profitra.core.logging import get_logger
-from profitra.core.utils import retry_async, safe_float
-from profitra.market.ratelimit import TokenBucket
 
 logger = get_logger(__name__)
 
@@ -91,140 +86,6 @@ class _TTLCache:
 
     def put(self, key: tuple[Any, ...], value: Any) -> None:
         self._data[key] = (time.monotonic(), value)
-
-
-class KrakenPublicProvider:
-    name = "kraken"
-    BASE = "https://api.kraken.com/0/public"
-
-    def __init__(self, settings: Settings | None = None, client: httpx.AsyncClient | None = None) -> None:
-        self.settings = settings or get_settings()
-        self._bucket = TokenBucket(self.settings.kraken_requests_per_minute)
-        self._cache = _TTLCache()
-        self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(15.0), headers={"User-Agent": "PROFITRA/0.1 (public data)"}
-        )
-
-    @staticmethod
-    def _pair(symbol: str) -> str:
-        return symbol.replace("/", "").upper()
-
-    async def _get(self, endpoint: str, params: dict[str, Any], *, ttl: float = 5.0) -> dict[str, Any]:
-        key = (endpoint, tuple(sorted(params.items())))
-        cached = self._cache.get(key, ttl)
-        if cached is not None:
-            return cached
-
-        async def call() -> dict[str, Any]:
-            await self._bucket.acquire()
-            try:
-                response = await self._client.get(f"{self.BASE}/{endpoint}", params=params)
-                response.raise_for_status()
-            except httpx.HTTPError as exc:
-                raise ProviderUnavailableError(f"Kraken request failed: {exc.__class__.__name__}") from exc
-            payload = response.json()
-            if payload.get("error"):
-                raise DataError(f"Kraken error: {str(payload['error'])[:200]}")
-            result = payload.get("result", {})
-            self._cache.put(key, result)
-            return result
-
-        return await retry_async(call, attempts=2, base_delay=0.4,
-                                 exceptions=(ProviderUnavailableError,))
-
-    async def _asset_map(self) -> dict[str, str]:
-        """Map wsname (XBT/USD) to Kraken REST key (XXBTZUSD)."""
-        cached = self._cache.get(("asset_map",), 3600.0)
-        if cached:
-            return cached
-        result = await self._get("AssetPairs", {}, ttl=3600.0)
-        mapping = {
-            str(data["wsname"]): key for key, data in result.items() if data.get("wsname")
-        }
-        self._cache.put(("asset_map",), mapping)
-        return mapping
-
-    async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
-        """Batch ticker request — Kraken accepts many pairs in one call."""
-        if not symbols:
-            return []
-        mapping = await self._asset_map()
-        selected = [s for s in symbols if s in mapping][:100]
-        if not selected:
-            return []
-        result = await self._get("Ticker", {"pair": ",".join(self._pair(s) for s in selected)})
-        inverse = {v: k for k, v in mapping.items()}
-        tickers: list[Ticker] = []
-        for key, data in result.items():
-            symbol = inverse.get(key)
-            if not symbol:
-                continue
-            last = safe_float(data["c"][0])
-            bid = safe_float(data["b"][0])
-            ask = safe_float(data["a"][0])
-            # Kraken: 'o' = [today open, last-24h open]; 'c' = [last price, lot volume].
-            close_prev = safe_float(data["o"][1]) or last
-            tickers.append(Ticker(
-                symbol=symbol, last=last, bid=bid, ask=ask,
-                volume_24h=safe_float(data.get("v", [0, 0])[1]),
-                change_pct=(last - close_prev) / close_prev * 100 if close_prev else 0.0,
-                ts=datetime.now(UTC), source=self.name,
-            ))
-        return tickers
-
-    async def get_ticker(self, symbol: str) -> Ticker:
-        result = await self._get("Ticker", {"pair": self._pair(symbol)})
-        data = next(iter(result.values()))
-        last = safe_float(data["c"][0])
-        bid = safe_float(data["b"][0])
-        ask = safe_float(data["a"][0])
-        close_prev = safe_float(data["o"][1]) or last
-        return Ticker(
-            symbol=symbol, last=last, bid=bid, ask=ask,
-            volume_24h=safe_float(data.get("v", [0, 0])[1]),
-            change_pct=(last - close_prev) / close_prev * 100 if close_prev else 0.0,
-            ts=datetime.now(UTC), source=self.name,
-        )
-
-    async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
-        result = await self._get("OHLC", {
-            "pair": self._pair(symbol), "interval": interval_minutes,
-        }, ttl=30.0)
-        raw = next(iter(result.values()))
-        candles = [
-            Candle(
-                open_time=datetime.fromtimestamp(int(row[0]), tz=UTC),
-                open=safe_float(row[1]), high=safe_float(row[2]),
-                low=safe_float(row[3]), close=safe_float(row[4]),
-                volume=safe_float(row[6]),
-            )
-            for row in raw
-        ]
-        return candles[-limit:]
-
-    async def list_instruments(self) -> list[dict[str, Any]]:
-        result = await self._get("AssetPairs", {}, ttl=3600.0)
-        instruments: list[dict[str, Any]] = []
-        for key, data in result.items():
-            symbol = data.get("wsname")
-            if not symbol or "/" not in symbol:
-                continue
-            base, quote = symbol.split("/")
-            instruments.append({
-                "exchange": self.name, "symbol": symbol, "base": base, "quote": quote,
-                "status": data.get("status", "online"),
-                "min_order_size": safe_float((data.get("ordermin") or [0])[0])
-                if isinstance(data.get("ordermin"), list) else safe_float(data.get("ordermin")),
-                "price_precision": int(data.get("pair_decimals", 8)),
-                "amount_precision": int(data.get("lot_decimals", 8)),
-                "fee_pct": 0.26, "meta": {"altname": data.get("altname", ""), "rest_key": key},
-            })
-        return instruments
-
-    async def close(self) -> None:
-        if self._owns_client:
-            await self._client.aclose()
 
 
 class MarketDataAggregator:

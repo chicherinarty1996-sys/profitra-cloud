@@ -98,7 +98,7 @@ class MarketScanner:
                     ticker_map = {t.symbol: t for t in universe}
                     symbols = list(ticker_map)[:self.settings.market_candidates_per_cycle]
                 else:
-                    symbols = list(self.settings.kraken_pair_list)
+                    symbols = list(self.settings.manual_symbol_list)
             opportunities: list[Opportunity] = []
             errors: list[str] = []
             candle_map: dict[str, list] = {}

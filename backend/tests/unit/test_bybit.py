@@ -14,11 +14,9 @@ from profitra.market.bybit_provider import BybitPublicProvider
 
 
 def test_symbol_mapping():
-    assert canonical_symbol("XBT/USD") == "BTC/USD"
+    assert canonical_symbol("BTC/USDT") == "BTC/USDT"
     assert canonical_symbol("BTCUSDT") == "BTC/USDT"
-    assert exchange_symbol("XBT/USD", "bybit") == "BTCUSDT"
     assert exchange_symbol("BTC/USDT", "bybit") == "BTCUSDT"
-    assert exchange_symbol("XBT/USD", "kraken") == "XBTUSD"
 
 
 async def test_bybit_public_parsing(isolated_database):
@@ -43,7 +41,7 @@ async def test_bybit_public_parsing(isolated_database):
     provider = BybitPublicProvider(
         isolated_database, httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
-    ticker = await provider.get_ticker("XBT/USD")
+    ticker = await provider.get_ticker("BTC/USDT")
     assert ticker.symbol == "BTC/USDT"
     assert ticker.last == 60000.5
     assert ticker.change_pct == pytest.approx(2.34)
@@ -84,7 +82,7 @@ async def test_private_adapter_orders_are_trade_only():
         client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     record = await adapter.place_order(
-        symbol="XBT/USD", side="BUY", amount=0.001,
+        symbol="BTC/USDT", side="BUY", amount=0.001,
         reference_price=60000, idempotency_key="intent-1",
     )
     assert record["exchange_order_id"] == "bybit-1"

@@ -22,7 +22,7 @@ class OrderIntent:
     strategy_id: str = ""
     rationale: str = ""
     mode: str = "PAPER"
-    exchange: str = "kraken"
+    exchange: str = "bybit"
     id: str = field(default_factory=lambda: uuid4().hex)
     idempotency_key: str = ""
     created_at: datetime = field(default_factory=utcnow)

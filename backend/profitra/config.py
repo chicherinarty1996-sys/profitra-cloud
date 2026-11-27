@@ -76,14 +76,13 @@ class Settings(BaseSettings):
     bybit_bridge_token: str = ""
 
     # Market data
-    kraken_enabled: bool = True
-    kraken_pairs: str = "XBT/USD,ETH/USD,SOL/USD"
+    manual_symbols: str = "BTC/USDT,ETH/USDT,SOL/USDT"
     market_universe_auto: bool = True
     market_universe_size: int = 24
     market_candidates_per_cycle: int = 16
     max_opportunities_per_cycle: int = 8
     market_scan_interval_seconds: int = 300
-    kraken_requests_per_minute: int = 20
+    bybit_requests_per_minute: int = 600
 
     # News
     news_enabled: bool = True
@@ -147,7 +146,7 @@ class Settings(BaseSettings):
     def _upper(cls, v: str) -> str:
         return v.upper()
 
-    @field_validator("kraken_pairs", "news_sources", "telegram_allowed_user_ids")
+    @field_validator("manual_symbols", "news_sources", "telegram_allowed_user_ids")
     @classmethod
     def _strip_list(cls, v: str) -> str:
         return ",".join(p.strip() for p in v.split(",") if p.strip())
@@ -175,8 +174,8 @@ class Settings(BaseSettings):
         return frozenset(ids)
 
     @property
-    def kraken_pair_list(self) -> tuple[str, ...]:
-        return tuple(filter(None, self.kraken_pairs.split(",")))
+    def manual_symbol_list(self) -> tuple[str, ...]:
+        return tuple(filter(None, self.manual_symbols.split(",")))
 
     @property
     def news_source_list(self) -> tuple[str, ...]:
@@ -199,7 +198,6 @@ class Settings(BaseSettings):
             "live_trading_enabled": self.live_trading_enabled,
             "live_use_paper_params": self.live_use_paper_params,
             "quote_currency": self.quote_currency,
-            "kraken_enabled": self.kraken_enabled,
             "exchange_public": self.exchange_public,
             "exchange_private": self.exchange_private,
             "bybit_testnet": self.bybit_testnet,

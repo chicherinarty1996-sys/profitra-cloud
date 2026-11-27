@@ -11,7 +11,7 @@ type BacktestResult = {
 
 export default function Strategies() {
   const strategies = usePolling(useCallback(() => endpoints.strategies(), []), 30000)
-  const [symbol, setSymbol] = useState('XBT/USD')
+  const [symbol, setSymbol] = useState('BTC/USDT')
   const [strategyId, setStrategyId] = useState('trend_following')
   const [result, setResult] = useState<BacktestResult | null>(null)
   const [busy, setBusy] = useState(false)

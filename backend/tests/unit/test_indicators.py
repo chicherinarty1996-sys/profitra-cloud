@@ -48,8 +48,8 @@ def test_atr_adx_vwap():
 def test_market_analyst_is_deterministic():
     candles = make_candles(120)
     analyst = MarketAnalyst()
-    a = analyst.analyze("XBT/USD", candles, make_ticker())
-    b = analyst.analyze("XBT/USD", candles, make_ticker())
+    a = analyst.analyze("BTC/USDT", candles, make_ticker())
+    b = analyst.analyze("BTC/USDT", candles, make_ticker())
     assert a.as_dict() == b.as_dict()
     assert -1 <= a.score <= 1
     assert 0 <= a.confidence <= 1

@@ -53,7 +53,7 @@ def make_candles(count: int = 120, *, start_price: float = 100.0, drift: float =
     return candles
 
 
-def make_ticker(symbol: str = "XBT/USD", price: float = 100.0, *, age_seconds: float = 0) -> Ticker:
+def make_ticker(symbol: str = "BTC/USDT", price: float = 100.0, *, age_seconds: float = 0) -> Ticker:
     from profitra.core.utils import utcnow
 
     return Ticker(
@@ -78,9 +78,9 @@ class FakeProvider:
 
     async def list_instruments(self) -> list[dict[str, Any]]:
         return [
-            {"symbol": "XBT/USD", "status": "online", "exchange": "fake"},
-            {"symbol": "ETH/USD", "status": "online", "exchange": "fake"},
-            {"symbol": "SOL/USD", "status": "online", "exchange": "fake"},
+            {"symbol": "BTC/USDT", "status": "online", "exchange": "fake"},
+            {"symbol": "ETH/USDT", "status": "online", "exchange": "fake"},
+            {"symbol": "SOL/USDT", "status": "online", "exchange": "fake"},
         ]
 
     async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
@@ -99,7 +99,7 @@ def intent(**overrides: Any):
     from profitra.execution.models import OrderIntent
 
     defaults = {
-        "symbol": "XBT/USD", "side": "BUY", "amount": 0.1,
+        "symbol": "BTC/USDT", "side": "BUY", "amount": 0.1,
         "reference_price": 100.0, "stop_price": 98.0, "mode": "PAPER",
     }
     defaults.update(overrides)

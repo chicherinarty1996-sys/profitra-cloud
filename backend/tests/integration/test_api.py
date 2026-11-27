@@ -77,7 +77,7 @@ def test_backtest_endpoint_uses_real_data(client, monkeypatch):
         return candles
 
     monkeypatch.setattr(app.data, "get_candles", fake_candles)
-    body = {"strategy_id": "trend_following", "symbol": "XBT/USD", "limit": 120}
+    body = {"strategy_id": "trend_following", "symbol": "BTC/USDT", "limit": 120}
     response = client.post("/api/strategies/backtest", json=body, headers=auth(client))
     assert response.status_code == 200
     data = response.json()

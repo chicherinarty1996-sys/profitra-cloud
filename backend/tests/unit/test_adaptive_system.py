@@ -50,7 +50,7 @@ def test_pair_zscore_detects_dislocation(isolated_database):
     a = make_candles(80, drift=0.5)
     b = make_candles(80, drift=0.0)
     z = analyzer.zscore(a, b)
-    signal = analyzer.evaluate("XBT/USD", "ETH/USD", z)
+    signal = analyzer.evaluate("BTC/USDT", "ETH/USD", z)
     assert signal.action in ("BUY_B", "BUY_A", "CLOSE", "WAIT")
     assert analyzer.evaluate("A", "B", -3.0).action == "BUY_A"
     assert analyzer.evaluate("A", "B", 0.1).action == "CLOSE"

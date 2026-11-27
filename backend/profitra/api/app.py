@@ -25,7 +25,7 @@ class ControlRequest(BaseModel):
 
 class BacktestRequest(BaseModel):
     strategy_id: str
-    symbol: str = "XBT/USD"
+    symbol: str = "BTC/USDT"
     interval_minutes: int = 60
     limit: int = Field(default=200, ge=50, le=720)
 

@@ -89,7 +89,7 @@ class MarketRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def instrument(self, symbol: str, exchange: str = "kraken") -> m.MarketInstrument | None:
+    async def instrument(self, symbol: str, exchange: str = "bybit") -> m.MarketInstrument | None:
         stmt = select(m.MarketInstrument).where(
             m.MarketInstrument.symbol == symbol,
             m.MarketInstrument.exchange == exchange,
@@ -97,7 +97,7 @@ class MarketRepository:
         return await self.session.scalar(stmt)
 
     async def upsert_instrument(self, data: dict[str, Any]) -> m.MarketInstrument:
-        row = await self.instrument(data["symbol"], data.get("exchange", "kraken"))
+        row = await self.instrument(data["symbol"], data.get("exchange", "bybit"))
         if row is None:
             row = m.MarketInstrument(**data)
             self.session.add(row)
@@ -109,7 +109,7 @@ class MarketRepository:
 
     async def candles(
         self, symbol: str, interval: int, *, since: datetime | None = None,
-        limit: int = 1000, exchange: str = "kraken",
+        limit: int = 1000, exchange: str = "bybit",
     ) -> Sequence[m.MarketCandle]:
         stmt = (
             select(m.MarketCandle)
@@ -130,7 +130,7 @@ class MarketRepository:
         instrument = await self.instrument(symbol)
         if instrument is None:
             instrument = await self.upsert_instrument({
-                "exchange": "kraken", "symbol": symbol,
+                "exchange": "bybit", "symbol": symbol,
                 "base": symbol.split("/")[0], "quote": symbol.split("/")[-1],
             })
         existing = {

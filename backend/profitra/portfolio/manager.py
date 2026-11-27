@@ -206,7 +206,7 @@ class PortfolioManager:
             old_amount = float(position.amount)
             if amount > old_amount + 1e-9:
                 raise ValueError("sell amount exceeds position")
-            if amount >= old_amount - 1e-9:
+            if amount >= old_amount - max(1e-9, old_amount * 1e-6):
                 return await self.close_position(
                     position_id, exit_price=exit_price, fee=fee, reason=reason
                 )

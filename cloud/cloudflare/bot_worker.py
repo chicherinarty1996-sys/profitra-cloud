@@ -206,6 +206,7 @@ class Default(WorkerEntrypoint):
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")
 
+        queued_args = ""
         pending = await self._get_pending(user_id) if not text.startswith("/") else None
         if pending and pending.get("action") == "sell":
             await self._clear_pending(user_id)
@@ -220,7 +221,7 @@ class Default(WorkerEntrypoint):
                 queued, keyboard = None, None
             else:
                 queued = "sell"
-                await self._queue(queued, user_id, f"{payload.get('position_id')}:{amount}")
+                queued_args = f"{payload.get('position_id')}:{amount}"
                 reply = (
                     f"Заявка на продажу {amount:.6f} {payload.get('symbol')} принята. "
                     f"Исполнится в ближайшем цикле; новые покупки приостановлены на 10 минут."
@@ -230,7 +231,7 @@ class Default(WorkerEntrypoint):
             reply, queued, keyboard = handle_command(
                 text, state, allowed=_allowed(user_id, allowed_raw)
             )
-        await self._queue(queued, user_id)
+        await self._queue(queued, user_id, queued_args)
         if chat_id is not None:
             want_bottom = not keyboard or text.strip().lower() == "/start"
             await _send(

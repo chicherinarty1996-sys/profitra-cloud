@@ -119,6 +119,10 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
                 await app.lifecycle.request_mode(
                     "LIVE" if command == "mode_live" else "PAPER", user_id=owner_id
                 )
+            elif command == "sell":
+                position_id, raw_amount = (args.split(":", 1) + [""])[:2]
+                sold = await app.manual_sell(position_id, float(raw_amount))
+                result = f"OK {sold['symbol']} {sold['amount']}"
             elif command == "approve_live":
                 try:
                     owner_id = int(args) if args.strip().isdigit() else 0

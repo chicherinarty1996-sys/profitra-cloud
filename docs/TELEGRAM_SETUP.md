@@ -31,6 +31,9 @@ Commands: `/start /status /balance /portfolio /mode /learning
 /approve_live /pause /resume /stop /help`.
 
 The bottom keyboard has four buttons: status, balance, portfolio and mode.
+`/portfolio` shows a "Продать" button for every open position; press it, enter
+the amount, and the sell is queued for the next cycle. After a manual sell the
+bot keeps scanning but opens no new positions for 10 minutes.
 Pause/resume and "promote lessons to LIVE" live inside `/mode`; `/learning`
 shows the lessons without mode switches.
 

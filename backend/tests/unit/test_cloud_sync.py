@@ -74,7 +74,9 @@ def test_bot_formatting_respects_owner_allow_list():
         "system/status": {"system": {"status": "RUNNING", "trading_mode": "PAPER"},
                           "scanner": {"active_source": "bybit"}},
         "portfolio": {"total_equity": 1000, "currency": "USD", "cash": 900,
-                      "positions_value": 100, "realized_pnl": 0, "unrealized_pnl": 0},
+                      "positions_value": 100, "realized_pnl": 0, "unrealized_pnl": 0,
+                      "positions": [{"id": "p1", "symbol": "BTC/USDT", "amount": 0.01,
+                                     "entry_price": 100, "mark": 101, "unrealized_pnl": 0.01}]},
         "markets/prices": {"BTC/USDT": 50000},
         "market/opportunities": [],
     }
@@ -83,6 +85,10 @@ def test_bot_formatting_respects_owner_allow_list():
 
     answer, cmd, _ = formatting.handle_command("/stop", payload, allowed=True)
     assert "Аварийная остановка" in answer and cmd == "stop"
+
+    answer, cmd, sell_kb = formatting.handle_command("/portfolio", payload, allowed=True)
+    assert "BTC/USDT" in answer
+    assert sell_kb["inline_keyboard"][0][0]["callback_data"] == "sell:p1"
 
     answer, cmd, keyboard = formatting.handle_command("/status", payload, allowed=True)
     assert "Работает" in answer and "1 000.00" in answer.replace(",", "") and cmd is None

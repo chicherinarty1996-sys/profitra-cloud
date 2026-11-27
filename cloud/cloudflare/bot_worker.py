@@ -171,6 +171,26 @@ class Default(WorkerEntrypoint):
                 else:
                     queued = "learning_promote"
                     reply = "Запрос на перенос уроков в LIVE принят.\n\n" + reply
+            elif data.startswith("sell:"):
+                keyboard = None
+                if not _allowed(user_id, allowed_raw):
+                    reply = "Доступ только для владельца."
+                else:
+                    position_id = data.split(":", 1)[1]
+                    positions = (state.get("portfolio") or {}).get("positions") or []
+                    position = next((p for p in positions if str(p.get("id")) == position_id), None)
+                    if position is None:
+                        reply = "Позиция не найдена — обновите портфель."
+                    else:
+                        await self._set_pending(user_id, "sell", json.dumps({
+                            "position_id": position_id,
+                            "symbol": position.get("symbol"),
+                            "available": float(position.get("amount") or 0),
+                        }))
+                        reply = (
+                            f"Введите количество {position.get('symbol')} для продажи "
+                            f"(доступно {float(position.get('amount') or 0):.6f})."
+                        )
             else:
                 reply, queued, keyboard = handle_command(
                     "/help", state, allowed=_allowed(user_id, allowed_raw)
@@ -186,9 +206,30 @@ class Default(WorkerEntrypoint):
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")
 
-        reply, queued, keyboard = handle_command(
-            text, state, allowed=_allowed(user_id, allowed_raw)
-        )
+        pending = await self._get_pending(user_id) if not text.startswith("/") else None
+        if pending and pending.get("action") == "sell":
+            await self._clear_pending(user_id)
+            try:
+                payload = json.loads(pending.get("payload") or "{}")
+                amount = float(text)
+                available = float(payload.get("available") or 0)
+                if not 0 < amount <= available + 1e-9:
+                    raise ValueError("bad amount")
+            except (ValueError, TypeError):
+                reply = "Нужно число больше нуля и не больше доступного количества. Запрос отменён."
+                queued, keyboard = None, None
+            else:
+                queued = "sell"
+                await self._queue(queued, user_id, f"{payload.get('position_id')}:{amount}")
+                reply = (
+                    f"Заявка на продажу {amount:.6f} {payload.get('symbol')} принята. "
+                    f"Исполнится в ближайшем цикле; новые покупки приостановлены на 10 минут."
+                )
+                keyboard = None
+        else:
+            reply, queued, keyboard = handle_command(
+                text, state, allowed=_allowed(user_id, allowed_raw)
+            )
         await self._queue(queued, user_id)
         if chat_id is not None:
             want_bottom = not keyboard or text.strip().lower() == "/start"
@@ -199,12 +240,33 @@ class Default(WorkerEntrypoint):
             )
         return Response.json({"ok": True})
 
-    async def _queue(self, command: str | None, user_id: object = "") -> None:
+    async def _queue(self, command: str | None, user_id: object = "", args: str = "") -> None:
         if not command:
             return
         await self.env.DB.prepare(
             "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
-        ).bind(command, str(user_id), datetime.now(timezone.utc).isoformat()).run()
+        ).bind(command, args or str(user_id), datetime.now(timezone.utc).isoformat()).run()
+
+    async def _set_pending(self, user_id: object, action: str, payload: str) -> None:
+        await self.env.DB.prepare(
+            "INSERT INTO pending_actions (user_id, action, payload, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET action=excluded.action, "
+            "payload=excluded.payload, created_at=excluded.created_at"
+        ).bind(str(user_id), action, payload, datetime.now(timezone.utc).isoformat()).run()
+
+    async def _get_pending(self, user_id: object) -> dict | None:
+        rows = await self.env.DB.prepare(
+            "SELECT action, payload FROM pending_actions WHERE user_id = ?"
+        ).bind(str(user_id)).run()
+        if not rows.results:
+            return None
+        row = rows.results[0]
+        return {"action": row.action, "payload": row.payload}
+
+    async def _clear_pending(self, user_id: object) -> None:
+        await self.env.DB.prepare(
+            "DELETE FROM pending_actions WHERE user_id = ?"
+        ).bind(str(user_id)).run()
 
     async def _api(self, request, key: str):
         expected = getattr(self.env, "READ_TOKEN", "")

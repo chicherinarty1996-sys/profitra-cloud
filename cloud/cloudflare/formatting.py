@@ -73,6 +73,15 @@ def learning_keyboard(promoted: bool) -> dict[str, Any]:
     }
 
 
+def portfolio_keyboard(positions: list[dict[str, Any]]) -> dict[str, Any]:
+    rows = [
+        [{"text": f"📉 Продать {p.get('symbol', '—')}", "callback_data": f"sell:{p.get('id', '')}"}]
+        for p in positions[:8]
+    ]
+    rows.append([{"text": "« Меню", "callback_data": "menu:/help"}])
+    return {"inline_keyboard": rows}
+
+
 def mode_keyboard(mode: str, promoted: bool) -> dict[str, Any]:
     rows = [
         [
@@ -213,7 +222,7 @@ def handle_command(
                 f"→ {_fmt(p.get('mark'), 4)} ({_fmt(p.get('unrealized_pnl'))})"
             )
         lines += ["", f"Просадка: {_fmt(portfolio.get('drawdown_pct'))}%"]
-        return "\n".join(lines), None, None
+        return "\n".join(lines), None, portfolio_keyboard(positions)
 
     if command == "/learning":
         lessons = payload.get("learning/lessons") or []

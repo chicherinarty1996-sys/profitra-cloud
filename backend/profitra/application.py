@@ -6,6 +6,7 @@ import asyncio
 import os
 import time
 from dataclasses import asdict
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -22,8 +23,9 @@ from profitra.core.logging import get_logger, setup_logging
 from profitra.core.utils import utcnow
 from profitra.db.backup import BackupManager
 from profitra.db.base import create_tables, init_engine, session_scope
+from profitra.db.models import PaperOrder
 from profitra.db.models import Position as PositionRow
-from profitra.db.repositories import StateRepository
+from profitra.db.repositories import SettingsRepository, StateRepository
 from profitra.exchanges.bybit import BybitPrivateAdapter
 from profitra.execution.engine import ExecutionEngine
 from profitra.execution.models import OrderIntent
@@ -142,6 +144,59 @@ class ProfitRaApplication:
         self._running = False
         logger.info("PROFITRA stopped")
 
+    COOLDOWN_KEY = "manual_sell_cooldown_until"
+
+    async def _cooldown_active(self) -> bool:
+        async with session_scope() as session:
+            raw = await SettingsRepository(session).get(self.COOLDOWN_KEY, "")
+        if not raw:
+            return False
+        try:
+            return utcnow() < datetime.fromisoformat(str(raw))
+        except ValueError:
+            return False
+
+    async def manual_sell(self, position_id: str, amount: float) -> dict[str, Any]:
+        """Owner-initiated PAPER sell; blocks new entries for a short cooldown."""
+        if self.settings.trading_mode.value != "PAPER":
+            raise ProfitRaError("manual sell is only available in PAPER mode")
+        if amount <= 0:
+            raise ProfitRaError("sell amount must be positive")
+        async with session_scope() as session:
+            position = await session.get(PositionRow, position_id)
+            if position is None or position.status != "OPEN":
+                raise ProfitRaError("position is not open")
+            symbol = position.instrument
+            available = float(position.amount)
+        if amount > available + 1e-9:
+            raise ProfitRaError(f"sell amount exceeds available {available}")
+        ticker = await self.data.get_ticker(symbol)
+        price = ticker.last
+        if price <= 0:
+            raise ProfitRaError("no fresh quote for manual sell")
+        fee = price * amount * 0.001
+        pnl = await self.portfolio.sell_partial(
+            position_id, amount=amount, exit_price=price, fee=fee, reason="manual sell"
+        )
+        order_id = uuid4().hex
+        async with session_scope() as session:
+            session.add(PaperOrder(
+                id=order_id, intent_id=order_id, instrument=symbol, side="SELL",
+                order_type="MARKET", amount=amount, price=price, status="FILLED",
+                filled_amount=amount, avg_fill_price=price, fees=fee,
+                reason={"rationale": "manual sell", "strategy_id": "manual"},
+            ))
+        until = utcnow() + timedelta(minutes=self.settings.manual_sell_cooldown_minutes)
+        async with session_scope() as session:
+            await SettingsRepository(session).set(self.COOLDOWN_KEY, until.isoformat())
+        logger.info("manual sell executed", extra={
+            "symbol": symbol, "amount": amount, "cooldown_until": until.isoformat(),
+        })
+        return {
+            "symbol": symbol, "amount": amount, "price": price,
+            "pnl": round(pnl, 6), "cooldown_until": until.isoformat(),
+        }
+
     async def cycle(self) -> dict[str, Any]:
         """One full research -> proposal -> risk -> execution cycle."""
         async with self._cycle_lock:
@@ -173,19 +228,27 @@ class ProfitRaApplication:
                 if profile:
                     print(f"PROFILE manage {clock() - t0:.1f}", flush=True)
                 t0 = clock()
-                result["pairs"] = await self._process_pairs(prices, result)
-                result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
+                cooldown = await self._cooldown_active()
+                result["cooldown"] = cooldown
+                if cooldown:
+                    # Keep watching and managing exits, but open nothing new.
+                    result["pairs"] = 0
+                    result["grid_adds"] = 0
+                else:
+                    result["pairs"] = await self._process_pairs(prices, result)
+                    result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
                 if profile:
                     print(f"PROFILE pairs_grid {clock() - t0:.1f}", flush=True)
                 t0 = clock()
-                cycle_state = await self.portfolio.state(prices)
-                for opportunity in opportunities[:self.settings.max_opportunities_per_cycle]:
-                    try:
-                        await self._process_opportunity(opportunity, prices, result, state=cycle_state)
-                    except ProfitRaError as exc:
-                        result["errors"].append(exc.public())
-                    except Exception as exc:  # noqa: BLE001 - isolate per-symbol failures
-                        result["errors"].append({"message": str(exc)[:200]})
+                if not cooldown:
+                    cycle_state = await self.portfolio.state(prices)
+                    for opportunity in opportunities[:self.settings.max_opportunities_per_cycle]:
+                        try:
+                            await self._process_opportunity(opportunity, prices, result, state=cycle_state)
+                        except ProfitRaError as exc:
+                            result["errors"].append(exc.public())
+                        except Exception as exc:  # noqa: BLE001 - isolate per-symbol failures
+                            result["errors"].append({"message": str(exc)[:200]})
                 if profile:
                     print(f"PROFILE proposals {clock() - t0:.1f}", flush=True)
                 t0 = clock()

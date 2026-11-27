@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS trade_events (
 
 CREATE INDEX IF NOT EXISTS idx_trade_events_notify ON trade_events(notified, id);
 
+CREATE TABLE IF NOT EXISTS pending_actions (
+  user_id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_usage (
   user_id TEXT NOT NULL,
   day TEXT NOT NULL,

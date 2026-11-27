@@ -12,12 +12,8 @@ from typing import Any
 MODE_LINE = "🧪 PAPER · виртуальные деньги · реальные рыночные цены"
 
 KEYBOARD = [
-    [("🔁 Режим", "/mode")],
-    [("📊 Статус", "/status"), ("💰 Баланс", "/balance")],
-    [("📈 Портфель", "/portfolio"), ("🌐 Рынки", "/markets")],
-    [("🔎 Сканер", "/scanner"), ("⚗️ Стратегии", "/strategies")],
-    [("📚 Обучение", "/learning"), ("🛡 Риск", "/risk")],
-    [("📜 Сделки", "/trades"), ("ℹ️ Помощь", "/help")],
+    [("🔁 Режим", "/mode"), ("📊 Статус", "/status")],
+    [("💰 Баланс", "/balance"), ("📈 Портфель", "/portfolio")],
 ]
 
 
@@ -25,10 +21,7 @@ BOTTOM_LABELS: dict[str, str] = {
     "📊 Статус": "/status",
     "💰 Баланс": "/balance",
     "📈 Портфель": "/portfolio",
-    "🌐 Рынки": "/markets",
-    "🔎 Сканер": "/scanner",
-    "🧠 Обучение": "/learning",
-    "⚙️ Режим": "/mode",
+    "🔁 Режим": "/mode",
 }
 
 
@@ -36,7 +29,7 @@ def bottom_keyboard() -> dict[str, Any]:
     """Persistent reply keyboard pinned at the bottom of the chat."""
     items = list(BOTTOM_LABELS)
     return {
-        "keyboard": [items[:3], items[3:6], items[6:]],
+        "keyboard": [items[:2], items[2:]],
         "resize_keyboard": True,
         "persistent": True,
         "one_time_keyboard": False,
@@ -56,6 +49,26 @@ def main_keyboard() -> dict[str, Any]:
         "inline_keyboard": [
             [{"text": text, "callback_data": f"menu:{command}"} for text, command in row]
             for row in KEYBOARD
+        ]
+    }
+
+
+def work_state(system: dict[str, Any]) -> str:
+    """One human-readable line: is the bot actually working right now?"""
+    state = str(system.get("status") or "").upper()
+    if state == "PAUSED" or (state == "RUNNING" and not system.get("can_trade", True)):
+        return "⏸ Пауза"
+    if state in ("STOPPED", "EMERGENCY_STOP", "HALTED"):
+        return "🛑 Остановлен"
+    return "🟢 Работает"
+
+
+def learning_keyboard(promoted: bool) -> dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [{"text": "🧠 Перенести урок в LIVE" + (" ✓" if promoted else ""),
+              "callback_data": "learning:promote"}],
+            [{"text": "« Меню", "callback_data": "menu:/help"}],
         ]
     }
 
@@ -131,7 +144,6 @@ def handle_command(
     system = status.get("system") or {}
     portfolio = payload.get("portfolio") or {}
     cycle = (payload.get("meta") or {}).get("cycle") or {}
-    opportunities = payload.get("markets/opportunities") or []
     learning = payload.get("learning/status") or {}
     mode_info = payload.get("system/mode") or {}
     current_mode = str(mode_info.get("mode") or "PAPER")
@@ -142,18 +154,10 @@ def handle_command(
     if command in ("/start", "/help"):
         return (
             "<b>PROFITRA</b>\n"
-            + (f"🧪 PAPER · виртуальные деньги · реальные цены" if current_mode == "PAPER"
+            + ("🧪 PAPER · виртуальные деньги · реальные цены" if current_mode == "PAPER"
                else "💵 LIVE · реальная торговля")
             + "\n\n"
-            "Что доступно:\n"
-            "• статус, баланс и портфель\n"
-            "• реальные котировки и сканер возможностей\n"
-            "• стратегии, риск и журнал сделок\n"
-            "• самообучение на PAPER-сделках\n\n"
-            "Команды: /mode /status /balance /portfolio /markets /scanner /strategies "
-            "/learning /risk /trades /approve_live I ACCEPT LIVE RISK\n"
-            "/pause /resume /stop /help\n"
-            "Реальные сделки заблокированы.",
+            "4 кнопки внизу — всё, что нужно: статус, баланс, портфель и режим.",
             None,
             main_keyboard(),
         )
@@ -161,8 +165,9 @@ def handle_command(
     if command == "/mode":
         return (
             "<b>Режим работы</b>\n\n"
-            f"Сейчас: <b>{current_mode}</b>\n"
-            f"Перенос уроков в LIVE: {'включён' if promoted else 'выключен'}\n\n"
+            f"Сейчас: <b>{current_mode}</b> · {work_state(system)}\n"
+            f"Уроков: {len(payload.get('learning/lessons') or [])} · "
+            f"в LIVE: {'да' if promoted else 'нет'}\n\n"
             "🧪 <b>PAPER</b> — виртуальные деньги на реальном рынке. Комиссия, "
             "спред и проскальзывание учитываются.\n"
             "💵 <b>LIVE</b> — реальные сделки. Доступен только после выполнения всех ворот.\n\n"
@@ -176,14 +181,13 @@ def handle_command(
     if command == "/status":
         return (
             "<b>Статус</b>\n" + MODE_LINE + "\n\n"
-            f"Состояние: {system.get('status', '—')}\n"
+            f"Состояние: <b>{work_state(system)}</b>\n"
             f"Новые ордера: {'разрешены' if system.get('can_trade') else 'заблокированы'}\n"
-            f"Источник данных: {(status.get('scanner') or {}).get('active_source', '—')}\n"
             f"Капитал: {_fmt(portfolio.get('total_equity'))} {portfolio.get('currency', '')}\n"
             f"В последнем цикле: возможностей {cycle.get('opportunities', 0)}, "
             f"сделок {cycle.get('submitted', 0)}, блокировок {cycle.get('blocked', 0)}",
             None,
-            main_keyboard(),
+            None,
         )
 
     if command == "/balance":
@@ -211,34 +215,6 @@ def handle_command(
         lines += ["", f"Просадка: {_fmt(portfolio.get('drawdown_pct'))}%"]
         return "\n".join(lines), None, None
 
-    if command == "/markets":
-        prices = payload.get("markets/prices") or {}
-        lines = ["<b>Рынки</b>", MODE_LINE, ""]
-        lines += [f"• {symbol}: {_fmt(price, 6)}" for symbol, price in list(prices.items())[:10]]
-        if not prices:
-            lines.append("Данных пока нет — ждём следующий цикл.")
-        return "\n".join(lines), None, None
-
-    if command == "/scanner":
-        lines = ["<b>Сканер</b>", MODE_LINE, "", f"Возможностей: {len(opportunities)}"]
-        for o in opportunities[:5]:
-            lines.append(
-                f"• {o.get('symbol')} {o.get('direction')} "
-                f"оценка {_fmt(o.get('score'), 3)}, уверенность {_fmt(float(o.get('confidence') or 0) * 100, 0)}%"
-            )
-        if not opportunities:
-            lines.append("Безопасных возможностей нет — система не торгует просто ради активности.")
-        return "\n".join(lines), "scan", None
-
-    if command == "/strategies":
-        items = payload.get("strategies") or []
-        lines = ["<b>Стратегии</b>", MODE_LINE, ""]
-        lines += [
-            f"• {s.get('name', s.get('id'))} — {s.get('status', 'RESEARCH')} v{s.get('version', '?')}"
-            for s in items[:10]
-        ] or ["Стратегии ещё не загружены."]
-        return "\n".join(lines), None, None
-
     if command == "/learning":
         lessons = payload.get("learning/lessons") or []
         lines = [
@@ -261,48 +237,7 @@ def handle_command(
             "",
             "Перенос в LIVE доступен только при открытых воротах и вашем подтверждении.",
         ]
-        return "\n".join(lines), None, mode_keyboard(current_mode, promoted)
-
-    if command == "/performance":
-        metrics = payload.get("portfolio/performance") or {}
-        return (
-            "<b>Результаты</b>\n" + MODE_LINE + "\n\n"
-            f"Доходность: {_fmt(metrics.get('total_return_pct'))}%\n"
-            f"Просадка: {_fmt(metrics.get('max_drawdown_pct'))}%\n"
-            f"Profit factor: {_fmt(metrics.get('profit_factor'))}\n"
-            f"Сделок: {_fmt(metrics.get('trade_count'), 0)}\n\n"
-            "Результаты PAPER не гарантируют результат на реальном рынке.",
-            None,
-            None,
-        )
-
-    if command == "/trades":
-        trades = payload.get("portfolio/trades") or []
-        lines = ["<b>Сделки</b>", MODE_LINE, ""]
-        for t in trades[:8]:
-            lines.append(
-                f"• {t.get('symbol')}: вход {_fmt(t.get('entry_price'), 4)} → "
-                f"выход {_fmt(t.get('exit_price'), 4)}, "
-                f"PnL {_fmt(t.get('pnl'))} ({_fmt(t.get('pnl_pct'))}%)"
-            )
-        if not trades:
-            lines.append("Закрытых сделок пока нет.")
-        return "\n".join(lines), None, None
-
-    if command == "/risk":
-        limits = payload.get("risk/limits") or {}
-        state = payload.get("risk/status") or {}
-        return (
-            "<b>Риск</b>\n\n"
-            f"Риск на сделку: {limits.get('risk_per_trade_pct', '—')}%\n"
-            f"Дневной лимит: {limits.get('daily_loss_pct', '—')}%\n"
-            f"Макс. просадка: {limits.get('max_drawdown_pct', '—')}%\n"
-            f"Плечо и маржа: запрещены\n"
-            f"Новые ордера: {'да' if state.get('can_trade') else 'нет'}\n"
-            f"LIVE допуск: {'да' if (state.get('eligibility') or {}).get('eligible') else 'нет'}",
-            None,
-            None,
-        )
+        return "\n".join(lines), None, learning_keyboard(promoted)
 
     if command == "/approve_live":
         if command_args.upper() != "I ACCEPT LIVE RISK":
@@ -317,7 +252,7 @@ def handle_command(
         )
 
     if command == "/pause":
-        return "Пауза принята. Применится в ближайшем цикле (до 30 мин).", "pause", None
+        return "Пауза принята. Применится в ближайшем цикле (до 10 мин).", "pause", None
     if command == "/resume":
         return "Возобновление принято. Применится после проверки модулей.", "resume", None
     if command == "/stop":

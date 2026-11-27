@@ -85,8 +85,8 @@ def test_bot_formatting_respects_owner_allow_list():
     assert "Аварийная остановка" in answer and cmd == "stop"
 
     answer, cmd, keyboard = formatting.handle_command("/status", payload, allowed=True)
-    assert "RUNNING" in answer and "1 000.00" in answer.replace(",", "") and cmd is None
-    assert keyboard and keyboard["inline_keyboard"]
+    assert "Работает" in answer and "1 000.00" in answer.replace(",", "") and cmd is None
+    assert keyboard is None
 
     answer, _, _ = formatting.handle_command("/mode", payload, allowed=True)
     assert "виртуальные деньги" in answer.lower()
@@ -95,9 +95,9 @@ def test_bot_formatting_respects_owner_allow_list():
                               "live_learning_promotion": False}
     answer, _, kb = formatting.handle_command("/learning", payload, allowed=True)
     assert "из paper" in answer.lower()
-    assert kb and kb["inline_keyboard"][0][0]["callback_data"] == "mode:paper"
-    assert any(
-        b["callback_data"] == "menu:/pause"
+    assert kb and kb["inline_keyboard"][0][0]["callback_data"] == "learning:promote"
+    assert all(
+        b["callback_data"] != "mode:paper"
         for row in kb["inline_keyboard"] for b in row
     )
 
@@ -105,21 +105,18 @@ def test_bot_formatting_respects_owner_allow_list():
     assert kb_bottom["persistent"] is True
     assert sum(len(row) for row in kb_bottom["keyboard"]) == len(formatting.BOTTOM_LABELS)
     assert formatting.command_from_text("📊 Статус") == "/status"
-    assert formatting.command_from_text("/risk") == "/risk"
+    assert formatting.command_from_text("🔁 Режим") == "/mode"
 
     import re
 
     for command in ("/start", "/help", "/mode", "/status", "/balance", "/portfolio",
-                    "/markets", "/scanner", "/strategies", "/learning", "/performance",
-                    "/trades", "/risk"):
+                    "/learning"):
         text, _, _ = formatting.handle_command(command, payload, allowed=True)
         bad = [m.group(0) for m in re.finditer(r"<(?!/?b>)[^>]+>", text)]
         assert not bad, f"{command} contains invalid Telegram HTML: {bad}"
 
-    scan_reply, scan_cmd, scan_kb = formatting.handle_command("/scanner", payload, allowed=True)
-    assert scan_cmd == "scan"
-    assert scan_kb is None or isinstance(scan_kb, dict)
-    assert "Возможностей" in scan_reply
+    reply, cmd, _ = formatting.handle_command("/markets", payload, allowed=True)
+    assert cmd is None and reply
 
     report = formatting.format_trade_event({
         "kind": "CLOSE", "symbol": "BTC/USDT", "amount": 0.01,

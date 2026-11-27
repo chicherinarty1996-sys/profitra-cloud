@@ -27,8 +27,12 @@ Optional hardening:
 - Never paste the token into chat, issues, screenshots or source files.
 - If a token leaks, revoke it with BotFather (`/revoke`) and update `.env`.
 
-Commands: `/start /status /balance /portfolio /markets /scanner /strategies
-/performance /trades /risk /activity /pause /resume /stop /help`.
+Commands: `/start /status /balance /portfolio /mode /learning
+/approve_live /pause /resume /stop /help`.
+
+The bottom keyboard has four buttons: status, balance, portfolio and mode.
+Pause/resume and "promote lessons to LIVE" live inside `/mode`; `/learning`
+shows the lessons without mode switches.
 
 All control commands are restricted to the owner allow-list and audited.
 `/stop` activates Emergency Stop; it does not close positions automatically.

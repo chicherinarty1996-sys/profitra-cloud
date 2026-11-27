@@ -25,12 +25,6 @@ COMMANDS = [
     BotCommand(command="status", description="Состояние системы"),
     BotCommand(command="balance", description="Баланс"),
     BotCommand(command="portfolio", description="Портфель"),
-    BotCommand(command="markets", description="Рынки"),
-    BotCommand(command="scanner", description="Сканер"),
-    BotCommand(command="strategies", description="Стратегии"),
-    BotCommand(command="performance", description="Результаты"),
-    BotCommand(command="trades", description="История сделок"),
-    BotCommand(command="risk", description="Риск-менеджер"),
     BotCommand(command="learning", description="Самообучение"),
     BotCommand(command="mode", description="Режим симуляции"),
     BotCommand(command="approve_live", description="Одобрить LIVE"),
@@ -97,8 +91,14 @@ class ProfitraBot:
                 return
             status = await self.app.status()
             system = status["system"]
+            raw = str(system["status"]).upper()
+            work = (
+                "⏸ Пауза" if raw == "PAUSED"
+                else "🛑 Остановлен" if raw in ("STOPPED", "EMERGENCY_STOP")
+                else "🟢 Работает"
+            )
             await message.answer(
-                f"🟢 Статус: <b>{html.escape(system['status'])}</b>\n"
+                f"Состояние: <b>{work}</b>\n"
                 f"Режим: {html.escape(system['trading_mode'])}\n"
                 f"Источник данных: {html.escape(status['scanner']['active_source'])}\n"
                 f"Капитал: {status['portfolio']['total_equity']:.2f} {html.escape(status['portfolio']['currency'])}\n"
@@ -130,90 +130,6 @@ class ProfitraBot:
                     f"→ {pos['mark']:.4f} ({pos['unrealized_pnl']:+.2f})"
                 )
             await message.answer("\n".join(lines))
-
-        @self.dp.message(Command("markets"))
-        async def cmd_markets(message: Message) -> None:
-            if not self._guard(message, "markets"):
-                return
-            prices = await self.app.portfolio.latest_prices()
-            lines = [f"🌐 Рынки (источник: {html.escape(self.app.data.active_source)})"]
-            lines += [f"• {html.escape(k)}: {v:.4f}" for k, v in list(prices.items())[:12]]
-            if len(prices) == 0:
-                lines.append("Данных пока нет — выполняется первый скан.")
-            await message.answer("\n".join(lines))
-
-        @self.dp.message(Command("scanner"))
-        async def cmd_scanner(message: Message) -> None:
-            if not self._guard(message, "scanner"):
-                return
-            results = await self.app.scanner.scan(force=True)
-            lines = [f"🔎 Сканер: возможностей — {len(results)}"]
-            for o in results[:5]:
-                lines.append(
-                    f"• {html.escape(o.symbol)} {o.direction} score={o.score:+.2f} conf={o.confidence:.0%}"
-                )
-            if not results:
-                lines.append("Выгодных и безопасных возможностей нет — система ожидает.")
-            await message.answer("\n".join(lines))
-
-        @self.dp.message(Command("strategies"))
-        async def cmd_strategies(message: Message) -> None:
-            if not self._guard(message, "strategies"):
-                return
-            states = await self.app.registry.states()
-            lines = ["🧪 <b>Стратегии</b>"]
-            for s in self.app.registry.all():
-                state = states.get(s.id, {})
-                lines.append(f"• {html.escape(s.name)} [{state.get('status', 'RESEARCH')}] v{s.version}")
-            await message.answer("\n".join(lines))
-
-        @self.dp.message(Command("performance"))
-        async def cmd_performance(message: Message) -> None:
-            if not self._guard(message, "performance"):
-                return
-            from profitra.backtesting.metrics import compute_metrics
-
-            history = await self.app.portfolio.history()
-            trades = await self.app.portfolio.trades()
-            equity = [h["equity"] for h in history] or [float(self.settings.initial_capital)]
-            metrics = compute_metrics(equity, trades)
-            await message.answer(
-                f"📈 Доходность: {metrics['total_return_pct']:+.2f}%\n"
-                f"Просадка: {metrics['max_drawdown_pct']:.2f}%\n"
-                f"Profit factor: {metrics['profit_factor']:.2f}\n"
-                f"Cделок: {metrics['trade_count']} | Win rate: {metrics['win_rate']:.0%}\n"
-                "Результаты Paper Trading не гарантируют результат на реальном рынке."
-            )
-
-        @self.dp.message(Command("trades"))
-        async def cmd_trades(message: Message) -> None:
-            if not self._guard(message, "trades"):
-                return
-            trades = await self.app.portfolio.trades(limit=8)
-            lines = ["📜 <b>Последние сделки</b>"]
-            for t in trades:
-                lines.append(
-                    f"• {html.escape(t['symbol'])} {t['side']} "
-                    f"PnL={t['pnl']:+.2f} ({t['pnl_pct']:+.2f}%)"
-                )
-            if not trades:
-                lines.append("Сделок пока нет.")
-            await message.answer("\n".join(lines))
-
-        @self.dp.message(Command("risk"))
-        async def cmd_risk(message: Message) -> None:
-            if not self._guard(message, "risk"):
-                return
-            limits = self.app.risk.limits
-            state = await self.app.portfolio.state(await self.app.portfolio.latest_prices())
-            elig = await self.app.lifecycle.live_eligibility()
-            await message.answer(
-                f"🛡 Риск на сделку: {limits.risk_per_trade_pct}%\n"
-                f"Дневной лимит: {limits.daily_loss_pct}%\n"
-                f"Макс. просадка: {limits.max_drawdown_pct}% (сейчас {state.drawdown_pct:.2f}%)\n"
-                f"Плечо/маржа: запрещены\n"
-                f"LIVE допуск: {'ДА' if elig['eligible'] else 'НЕТ'}",
-            )
 
         @self.dp.message(Command("mode"))
         async def cmd_mode(message: Message) -> None:
@@ -285,8 +201,8 @@ class ProfitraBot:
             if not self._guard(message, "help"):
                 return
             await message.answer(
-                "Команды: /status /balance /portfolio /markets /scanner /strategies "
-                "/performance /trades /risk /learning /mode /pause /resume /stop /help\n\n"
+                "4 кнопки внизу — статус, баланс, портфель и режим. "
+                "Режим, пауза и перенос обучения — внутри /mode.\n\n"
                 "Система не обещает прибыль. При отсутствии безопасных возможностей она ожидает."
             )
 
@@ -296,17 +212,14 @@ class ProfitraBot:
                 return
             section = callback.data.split(":", 1)[1]  # type: ignore[union-attr]
             command = {
-                "dashboard": "status", "portfolio": "portfolio", "markets": "markets",
-                "scanner": "scanner", "strategies": "strategies",
-                "risk": "risk", "trades": "trades", "performance": "performance",
-                "settings": "status", "stop": "stop",
+                "status": "status", "portfolio": "portfolio",
+                "balance": "balance", "mode": "mode",
+                "dashboard": "status", "settings": "mode",
             }.get(section, "status")
             await callback.answer()
             handler = {
-                "status": cmd_status, "portfolio": cmd_portfolio, "markets": cmd_markets,
-                "scanner": cmd_scanner, "strategies": cmd_strategies,
-                "risk": cmd_risk, "trades": cmd_trades, "performance": cmd_performance,
-                "stop": cmd_stop,
+                "status": cmd_status, "portfolio": cmd_portfolio,
+                "balance": cmd_balance, "mode": cmd_mode,
             }[command]
             await handler(callback.message)  # type: ignore[arg-type]
 

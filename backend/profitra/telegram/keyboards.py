@@ -5,16 +5,10 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 MENU = (
-    ("Dashboard", "menu:dashboard"),
-    ("Portfolio", "menu:portfolio"),
-    ("Markets", "menu:markets"),
-    ("Market Scanner", "menu:scanner"),
-    ("Strategies", "menu:strategies"),
-    ("Risk Management", "menu:risk"),
-    ("Trade History", "menu:trades"),
-    ("Performance", "menu:performance"),
-    ("Settings", "menu:settings"),
-    ("Emergency Stop", "menu:stop"),
+    ("Режим", "menu:mode"),
+    ("Статус", "menu:status"),
+    ("Баланс", "menu:balance"),
+    ("Портфель", "menu:portfolio"),
 )
 
 

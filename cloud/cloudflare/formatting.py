@@ -88,7 +88,7 @@ def mode_keyboard(mode: str, promoted: bool) -> dict[str, Any]:
             {"text": "🧪 Симуляция PAPER" + (" ✓" if mode == "PAPER" else ""), "callback_data": "mode:paper"},
             {"text": "💵 Реальная торговля" + (" ✓" if mode == "LIVE" else ""), "callback_data": "mode:live"},
         ],
-        [{"text": "🧠 Перенести уроки в LIVE" + (" ✓" if promoted else ""), "callback_data": "learning:promote"}],
+        [{"text": "📚 Обучение", "callback_data": "menu:/learning"}],
         [{"text": "⏸ Пауза", "callback_data": "menu:/pause"},
          {"text": "▶ Возобновить", "callback_data": "menu:/resume"}],
         [{"text": "« Меню", "callback_data": "menu:/help"}],

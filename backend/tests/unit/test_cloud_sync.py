@@ -94,8 +94,10 @@ def test_bot_formatting_respects_owner_allow_list():
     assert "Работает" in answer and "1 000.00" in answer.replace(",", "") and cmd is None
     assert keyboard is None
 
-    answer, _, _ = formatting.handle_command("/mode", payload, allowed=True)
+    answer, _, kb = formatting.handle_command("/mode", payload, allowed=True)
     assert "виртуальные деньги" in answer.lower()
+    buttons = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+    assert "menu:/learning" in buttons and "learning:promote" not in buttons
 
     payload["system/mode"] = {"mode": "PAPER", "eligibility": {"eligible": False, "paper_days_completed": 1},
                               "live_learning_promotion": False}

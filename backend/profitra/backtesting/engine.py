@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from profitra.backtesting.metrics import compute_metrics
+from profitra.config import DEFAULT_FEE_PCT, DEFAULT_SLIPPAGE_PCT, DEFAULT_SPREAD_PCT
 from profitra.market.providers import Candle
 from profitra.strategies.base import Strategy
 
@@ -13,9 +14,10 @@ from profitra.strategies.base import Strategy
 @dataclass(frozen=True, slots=True)
 class BacktestConfig:
     initial_capital: float = 1000.0
-    fee_pct: float = 0.10  # percent per side, Bybit spot taker approximation
-    slippage_pct: float = 0.05
-    spread_pct: float = 0.02
+    # Same assumptions as PAPER execution; no cheaper fills in backtests.
+    fee_pct: float = DEFAULT_FEE_PCT
+    slippage_pct: float = DEFAULT_SLIPPAGE_PCT
+    spread_pct: float = DEFAULT_SPREAD_PCT
     position_pct: float = 0.5  # fraction of equity committed per trade
     allow_short: bool = False  # spot only; no leverage or margin
 
@@ -68,8 +70,12 @@ class Backtester:
 
         for i in range(len(candles)):
             candle = candles[i]
+            # Execute the decision derived from the *previous* closed bar at
+            # this bar's open. signal[i] uses candle[i]'s close, so reading it
+            # here would be look-ahead.
+            signal = signals[i - 1] if 0 <= i - 1 < len(signals) else None
             if i > 0:
-                action = signals[i].action if i < len(signals) else "HOLD"
+                action = signal.action if signal is not None else "HOLD"
                 if qty > 0 and action == "SELL":
                     exit_price = candle.open * sell_cost
                     exit_fee = qty * exit_price * fee_rate
@@ -81,7 +87,8 @@ class Backtester:
                         "entry_price": round(entry_price, 8), "exit_price": round(exit_price, 8),
                         "pnl": round(pnl, 4), "pnl_pct": round(pnl / notional * 100, 4) if notional else 0.0,
                         "fees": round(entry_fee + exit_fee, 4),
-                        "entry_reason": entry_reason, "exit_reason": signals[i].reason,
+                        "entry_reason": entry_reason,
+                        "exit_reason": signal.reason if signal is not None else "",
                         "bars_held": i - entry_index,
                     })
                     qty, entry_price = 0.0, 0.0
@@ -93,7 +100,8 @@ class Backtester:
                     if qty > 0:
                         cash -= notional
                         entry_price, entry_fee = price, fee
-                        entry_index, entry_reason = i, signals[i].reason
+                        entry_index = i
+                        entry_reason = signal.reason if signal is not None else ""
             mark = cash + qty * candle.close
             equity.append(mark)
             if qty > 0:

@@ -110,6 +110,14 @@ def format_trade_event(event: dict[str, Any]) -> str:
             f"Цена: {_fmt(price, 4)}\n"
             f"Комиссия: {_fmt(fee, 4)}"
         )
+    if event.get("kind") == "SELL":
+        return (
+            "📉 <b>Продажа</b> · PAPER\n"
+            f"Инструмент: {symbol}\n"
+            f"Количество: {_fmt(amount, 6)}\n"
+            f"Цена: {_fmt(price, 4)}\n"
+            f"Комиссия: {_fmt(fee, 4)}"
+        )
     pnl = float(event.get("pnl") or 0)
     extra = event.get("payload") or {}
     if isinstance(extra, str):

@@ -54,25 +54,35 @@ class PortfolioManager:
         self.settings = settings or get_settings()
         self.bus = bus or EventBus()
 
-    async def cash(self) -> float:
-        async with session_scope() as session:
-            value = await SettingsRepository(session).get(self.CASH_KEY)
-        return float(value) if value is not None else float(self.settings.initial_capital)
+    async def cash(self, session: Any | None = None) -> float:
+        async def read(db: Any) -> float:
+            value = await SettingsRepository(db).get(self.CASH_KEY)
+            return float(value) if value is not None else float(self.settings.initial_capital)
+        if session is not None:
+            return await read(session)
+        async with session_scope() as db:
+            return await read(db)
 
-    async def _set_cash(self, value: float) -> None:
-        async with session_scope() as session:
+    async def _set_cash(self, value: float, *, session: Any | None = None) -> None:
+        if session is not None:
             await SettingsRepository(session).set(self.CASH_KEY, round(value, 6))
+            return
+        async with session_scope() as db:
+            await SettingsRepository(db).set(self.CASH_KEY, round(value, 6))
 
-    async def state(self, prices: dict[str, float] | None = None) -> PortfolioState:
+    async def state(
+        self, prices: dict[str, float] | None = None, *, mode: str | None = None
+    ) -> PortfolioState:
         prices = prices or {}
         cash = await self.cash()
         async with session_scope() as session:
-            positions = (await session.scalars(
-                select(Position).where(Position.status == "OPEN")
-            )).all()
-            trades = (await session.scalars(
-                select(Trade).where(Trade.closed_at.is_not(None))
-            )).all()
+            position_q = select(Position).where(Position.status == "OPEN")
+            trade_q = select(Trade).where(Trade.closed_at.is_not(None))
+            if mode:
+                position_q = position_q.where(Position.mode == mode)
+                trade_q = trade_q.where(Trade.mode == mode)
+            positions = (await session.scalars(position_q)).all()
+            trades = (await session.scalars(trade_q)).all()
             peak_row = await session.scalar(
                 select(PortfolioSnapshot.total_equity).order_by(PortfolioSnapshot.total_equity.desc()).limit(1)
             )
@@ -111,8 +121,9 @@ class PortfolioManager:
         fee_pct: float = 0.26,
         duplicate: bool = False,
         prices: dict[str, float] | None = None,
+        mode: str | None = None,
     ) -> RiskContext:
-        state = await self.state(prices)
+        state = await self.state(prices, mode=mode)
         since = datetime.now(UTC) - timedelta(days=1)
         async with session_scope() as session:
             trades = (await session.scalars(
@@ -127,12 +138,12 @@ class PortfolioManager:
 
     async def open_position(self, intent: OrderIntent, fill: Fill) -> Position:
         notional = fill.amount * fill.price
-        cash = await self.cash()
-        if cash < notional + fill.fee:
-            raise ValueError("insufficient cash to open position")
-        await self._set_cash(cash - notional - fill.fee)
         position_id = uuid4().hex
         async with session_scope() as session:
+            cash = await self.cash(session)
+            if cash < notional + fill.fee:
+                raise ValueError("insufficient cash to open position")
+            await self._set_cash(cash - notional - fill.fee, session=session)
             position = Position(
                 id=position_id, instrument=intent.symbol, mode=intent.mode, side="BUY",
                 amount=fill.amount, entry_price=fill.price, entry_fee=fill.fee,
@@ -182,9 +193,7 @@ class PortfolioManager:
                 trade.closed_at = utcnow()
                 trade.exit_reason = {"reason": reason}
             symbol = position.instrument
-
-        await self._set_cash(await self.cash() + proceeds)
-        async with session_scope() as session:
+            await self._set_cash(await self.cash(session) + proceeds, session=session)
             await EventRepository(session).activity(
                 module="PortfolioManager", action=f"closed {symbol}",
                 detail={"pnl": round(pnl, 6), "reason": reason},
@@ -199,6 +208,7 @@ class PortfolioManager:
         """Sell part of an open position and realise PnL only for the sold part."""
         if amount <= 0 or exit_price <= 0:
             raise ValueError("invalid sell parameters")
+        full_close = False
         async with session_scope() as session:
             position = await session.get(Position, position_id)
             if position is None or position.status != "OPEN":
@@ -207,35 +217,40 @@ class PortfolioManager:
             if amount > old_amount + 1e-9:
                 raise ValueError("sell amount exceeds position")
             if amount >= old_amount - max(1e-9, old_amount * 1e-6):
-                return await self.close_position(
-                    position_id, exit_price=exit_price, fee=fee, reason=reason
-                )
-            entry_price = float(position.entry_price)
-            entry_fee_part = float(position.entry_fee) * (amount / old_amount)
-            proceeds = amount * exit_price - fee
-            cost = amount * entry_price + entry_fee_part
-            pnl = proceeds - cost
-            pnl_pct = (pnl / (amount * entry_price) * 100) if amount * entry_price else 0.0
-            position.amount = old_amount - amount
-            position.entry_fee = float(position.entry_fee) - entry_fee_part
-            symbol = position.instrument
-            trade = await session.get(Trade, position_id)
-            if trade is not None:
-                trade.amount = max(float(trade.amount) - amount, 0.0)
-            session.add(Trade(
-                id=uuid4().hex, mode=position.mode, instrument=symbol, side="SELL",
-                amount=amount, entry_price=entry_price, entry_fee=entry_fee_part,
-                exit_price=exit_price, exit_fee=fee,
-                pnl=round(pnl, 6), pnl_pct=round(pnl_pct, 4),
-                opened_at=position.opened_at, closed_at=utcnow(),
-                exit_reason={"reason": reason},
-            ))
-        await self._set_cash(await self.cash() + proceeds)
+                full_close = True
+            else:
+                entry_price = float(position.entry_price)
+                entry_fee_part = float(position.entry_fee) * (amount / old_amount)
+                proceeds = amount * exit_price - fee
+                cost = amount * entry_price + entry_fee_part
+                pnl = proceeds - cost
+                pnl_pct = (pnl / (amount * entry_price) * 100) if amount * entry_price else 0.0
+                position.amount = old_amount - amount
+                position.entry_fee = float(position.entry_fee) - entry_fee_part
+                symbol = position.instrument
+                trade = await session.get(Trade, position_id)
+                if trade is not None:
+                    trade.amount = max(float(trade.amount) - amount, 0.0)
+                session.add(Trade(
+                    id=uuid4().hex, mode=position.mode, instrument=symbol, side="SELL",
+                    amount=amount, entry_price=entry_price, entry_fee=entry_fee_part,
+                    exit_price=exit_price, exit_fee=fee,
+                    pnl=round(pnl, 6), pnl_pct=round(pnl_pct, 4),
+                    opened_at=position.opened_at, closed_at=utcnow(),
+                    exit_reason={"reason": reason},
+                ))
+                await self._set_cash(await self.cash(session) + proceeds, session=session)
+        if full_close:
+            return await self.close_position(
+                position_id, exit_price=exit_price, fee=fee, reason=reason
+            )
         await self.bus.emit(EventType.POSITION_CLOSED, symbol=symbol, pnl=pnl, reason=reason)
         return pnl
 
-    async def snapshot(self, prices: dict[str, float] | None = None) -> PortfolioState:
-        state = await self.state(prices)
+    async def snapshot(
+        self, prices: dict[str, float] | None = None, *, mode: str | None = None
+    ) -> PortfolioState:
+        state = await self.state(prices, mode=mode)
         async with session_scope() as session:
             session.add(PortfolioSnapshot(
                 ts=utcnow(), mode=self.settings.trading_mode.value,

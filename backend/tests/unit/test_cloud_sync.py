@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 
-from profitra.cloud_sync import D1Client, process_commands
+from profitra.cloud_sync import D1Client, process_commands, publish_trade_events
+from profitra.db.base import session_scope
+from profitra.db.models import PaperOrder
 
 CLOUD_DIR = Path(__file__).resolve().parents[3] / "cloud" / "cloudflare"
 sys.path.insert(0, str(CLOUD_DIR))
@@ -28,7 +30,7 @@ async def test_d1_client_queries_and_returns_results():
         assert request.headers["Authorization"] == "Bearer secret"
         body = json.loads(request.content)
         assert body["sql"] == "SELECT ?"
-        assert body["params"] == ["42"]
+        assert body["params"] == [42]
         return httpx.Response(200, json={
             "success": True,
             "result": [{"results": [{"answer": "42"}], "success": True}],
@@ -50,6 +52,8 @@ async def test_queued_commands_are_applied_and_marked_done():
         async def query(self, sql, params=None):
             if sql.startswith("SELECT"):
                 return rows
+            if "RETURNING" in sql:
+                return [{"id": params[0]}]
             updates.append(params or [])
             return []
 
@@ -126,6 +130,32 @@ def test_bot_formatting_respects_owner_allow_list():
     reply, cmd, _ = formatting.handle_command("/markets", payload, allowed=True)
     assert cmd is None and reply
 
+
+async def test_trade_events_keep_original_order_side(isolated_database):
+    async with session_scope() as session:
+        session.add(PaperOrder(
+            id="sell-1", intent_id="sell-1", instrument="BTC/USDT", side="SELL",
+            order_type="MARKET", amount=0.1, price=100.0, status="FILLED",
+            filled_amount=0.1, avg_fill_price=99.0, fees=0.1,
+        ))
+
+    inserts: list[list[object]] = []
+
+    class FakeD1:
+        async def query(self, sql, params=None):
+            if sql.startswith("INSERT"):
+                inserts.append(list(params or []))
+            return []
+
+    await publish_trade_events(FakeD1())  # type: ignore[arg-type]
+    assert any(row[2] == "SELL" for row in inserts)
+    assert not any(row[2] == "BUY" for row in inserts)
+    report = formatting.format_trade_event({"kind": "SELL", "symbol": "BTC/USDT",
+                                            "amount": 0.1, "price": 99, "fee": 0.1})
+    assert "Продажа" in report and "Покупка" not in report
+
+
+def test_format_trade_event_close_report():
     report = formatting.format_trade_event({
         "kind": "CLOSE", "symbol": "BTC/USDT", "amount": 0.01,
         "price": 61000, "fee": 0.2, "pnl": 12.5,

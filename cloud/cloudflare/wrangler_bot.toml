@@ -3,6 +3,9 @@ main = "bot_worker.py"
 compatibility_date = "2026-09-08"
 compatibility_flags = ["python_workers", "disable_python_external_sdk"]
 
+# Optional: TELEGRAM_WEBHOOK_SECRET_TOKEN (set with `npx wrangler secret put`).
+# When set, webhooks need a matching X-Telegram-Bot-Api-Secret-Token header.
+
 [triggers]
 crons = ["*/5 * * * *"]
 

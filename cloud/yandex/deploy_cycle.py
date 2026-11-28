@@ -33,6 +33,7 @@ CRON = "0/10 * ? * * *"
 
 ENV_KEYS = (
     "PROFITRA_ENVIRONMENT",
+    "PROFITRA_INITIAL_CAPITAL",
     "PROFITRA_TRADING_MODE",
     "PROFITRA_LIVE_TRADING_ENABLED",
     "PROFITRA_LIVE_USE_PAPER_PARAMS",
@@ -88,7 +89,8 @@ def _environment() -> dict[str, str]:
     env["PROFITRA_STATE_DIR"] = "/tmp/profitra-state"  # noqa: S108 - function's writable dir
     env["PROFITRA_BACKUP_DIR"] = "/tmp/profitra-backups"  # noqa: S108 - function's writable dir
     env["PROFITRA_NEWS_ENABLED"] = "false"
-    env.setdefault("PROFITRA_INITIAL_CAPITAL", "5.0")
+    if not env.get("PROFITRA_INITIAL_CAPITAL"):
+        env["PROFITRA_INITIAL_CAPITAL"] = "5.0"
     missing = [key for key in (
         "PROFITRA_DATABASE_URL", "PROFITRA_API_TOKEN",
         "PROFITRA_CF_ACCOUNT_ID", "PROFITRA_CF_D1_ID", "PROFITRA_CF_API_TOKEN",

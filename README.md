@@ -3,13 +3,17 @@
 Autonomous multi-market trading & portfolio management platform.
 **Current mode: PAPER only. LIVE trading is blocked until you explicitly approve it.**
 
-PROFITRA researches markets, analyses data and news, forms hypotheses, runs five
-independent strategy families, backtests them with real costs, simulates execution
-with fees/slippage/partial fills, enforces an independent Risk Manager, tracks a
-portfolio, and exposes everything through a protected API, Telegram bot and web UI.
+PROFITRA researches markets, analyses data and news, forms hypotheses, evaluates
+five independent strategy families, backtests them with explicit costs, simulates
+execution with fees/slippage/partial fills, enforces an independent Risk Manager,
+tracks a portfolio, and exposes everything through a protected API, Telegram bot
+and web UI.
 
-**No guaranteed profit. No artificial trading activity. When there is no safe
-opportunity, PROFITRA waits.**
+**No proven edge and no guaranteed profit.** PAPER entries are exploratory;
+backtest and simulation results are not evidence of future profitability. All
+five strategy families are currently **RESEARCH/inactive** unless a family is
+explicitly promoted (ADMITTED/active). When there is no safe opportunity,
+PROFITRA waits.
 
 ---
 
@@ -20,9 +24,10 @@ VM-based:
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Scheduler | Yandex Cloud Functions timer, every 10 min | Free tier covers invocations; no card, works from RU |
+| Scheduler | Yandex Cloud Functions timer, every 10 min | Works from RU; billing account required (manual top-up, no card needed); GitHub Actions is **manual only** |
 | Database | Neon Free Postgres (1 GB, auto-wake) | Supabase requires manual resume after 7 days; Neon wakes on connect |
 | Bot & read API | Cloudflare Worker + D1 | Free without card, works from RU, no inbound port/TLS needed |
+| Notifications | Cloudflare Cron, every 5 min | Sends trade/audit messages from D1; it does not place orders |
 | Compute limits | 10 ms CPU on Workers | Heavy engine runs in Yandex Functions; Worker only formats/reads state |
 | Market data | Bybit public REST V5 (keyless) | Single venue for PAPER prices and LIVE execution; no paid API |
 | News | CoinDesk + Cointelegraph RSS (keyless) | Verified reachable; defusedxml; injection filtered |
@@ -33,9 +38,11 @@ Worker details: [`cloud/cloudflare/README.md`](cloud/cloudflare/README.md).
 The aiogram bot remains available for local development; in the cloud the owner
 interacts through the Worker webhook.
 
-**Continuous 24/7 execution is not claimed.** Between scheduled runs no order can
-be placed, state stays in Neon, and queued commands apply at the next run.
-LIVE trading stays blocked in this architecture.
+**Continuous 24/7 execution is not claimed.** Cycles are triggered by the Yandex
+timer every 10 minutes; GitHub Actions is used only for manual deploys/runs.
+Between scheduled runs no order can be placed, state stays in Neon, and queued
+commands apply at the next cycle. Cloudflare's 5-minute Cron only delivers
+notifications. LIVE trading stays blocked in this architecture.
 
 ---
 
@@ -113,6 +120,15 @@ idempotency and restart-safe cash.
 
 ## Honest limitations
 
+- PAPER capital is **5.0 quote units in code** (≈450 RUB); the deployed instance
+  overrides it to **10**. The platform assumes **0.26% fee per side**, **0.05%
+  slippage** and **0.02% spread**, shared by PAPER simulation and backtests.
+- There is **no proven edge**. PAPER entries are exploratory, and the five
+  strategy families are RESEARCH/inactive unless explicitly promoted. Past
+  PAPER or backtest results never guarantee future outcomes.
+- Yandex Cloud requires a billing account (manual top-up is possible without a
+  bank card). Invocations are billed by tariff — usually inexpensive, but not
+  guaranteed to be zero.
 - Small capital (100–500 RUB) will often make trading economically pointless.
   The engine will keep analysing and will block uneconomic orders — by design.
 - Paper Trading requires 30 calendar days before LIVE can even be considered;

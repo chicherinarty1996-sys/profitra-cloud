@@ -48,6 +48,7 @@ jobs:
         working-directory: backend
         env:
           PROFITRA_ENVIRONMENT: paper
+          PROFITRA_INITIAL_CAPITAL: ${{ vars.PROFITRA_INITIAL_CAPITAL || '10' }}
           PROFITRA_TRADING_MODE: PAPER
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}

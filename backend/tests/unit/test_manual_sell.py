@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from profitra.application import ProfitRaApplication
 from profitra.core.errors import ProfitRaError
 from profitra.core.utils import utcnow
 from profitra.db.base import create_tables, init_engine, session_scope
-from profitra.db.models import Position, Trade
+from profitra.db.models import PaperOrder, Position, Trade
 
 
 async def _app(isolated_database):
@@ -44,8 +45,13 @@ async def test_manual_partial_sell_and_cooldown(isolated_database):
         async with session_scope() as session:
             row = await session.get(Position, "p1")
             assert row is not None and row.amount == pytest.approx(0.6)
+        async with session_scope() as session:
+            order = (await session.scalars(
+                select(PaperOrder).where(PaperOrder.side == "SELL")
+            )).all()[0]
+        expected_cash = 1000 + order.filled_amount * order.avg_fill_price - order.fees
         state = await app.portfolio.state()
-        assert state.cash == pytest.approx(1000 + 39.96)
+        assert state.cash == pytest.approx(expected_cash)
     finally:
         await app.data.close()
 

@@ -135,7 +135,7 @@ class BybitPublicProvider:
                     (item.get("lotSizeFilter") or {}).get("minOrderQty")),
                 "price_precision": int((item.get("priceFilter") or {}).get("priceScale", 8)),
                 "amount_precision": int((item.get("lotSizeFilter") or {}).get("qtyScale", 8)),
-                "fee_pct": 0.10, "meta": {"bybit_symbol": item.get("symbol", "")},
+                "fee_pct": self.settings.fee_pct, "meta": {"bybit_symbol": item.get("symbol", "")},
             })
         return out
 

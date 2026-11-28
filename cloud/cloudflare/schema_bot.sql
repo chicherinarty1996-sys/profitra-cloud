@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS pending_actions (
   created_at TEXT NOT NULL
 );
 
+-- Telegram retries the same update; remember it before doing any work.
+CREATE TABLE IF NOT EXISTS telegram_updates (
+  update_id TEXT PRIMARY KEY,
+  ts TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_usage (
   user_id TEXT NOT NULL,
   day TEXT NOT NULL,

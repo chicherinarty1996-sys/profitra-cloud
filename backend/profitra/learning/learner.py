@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -25,13 +25,29 @@ from profitra.db.repositories import EventRepository, SettingsRepository
 logger = get_logger(__name__)
 
 PARAMS_KEY = "paper_learning_params_v1"
-MIN_SAMPLE = 5
+CYCLE_KEY = "paper_learning_cycle_v1"
+MIN_SAMPLE = 30  # small samples are noise, not evidence — never adjust weights on them
+LESSON_STALE_CYCLES = 3  # cycles without supporting trades before a lesson expires
+LESSON_MAX_AGE_DAYS = 14  # days without supporting trades before a lesson expires
+LESSON_EVIDENCE_WINDOW_DAYS = LESSON_MAX_AGE_DAYS  # only recent trades count as evidence
 DEFAULT_PARAMS: dict[str, Any] = {
     "min_confidence": 0.30,
     "strategy_weights": {},
     "cooldown_minutes": 0,
     "lessons_count": 0,
+    "min_sample": MIN_SAMPLE,
 }
+
+
+def _as_utc(value: Any) -> datetime | None:
+    """Parse an ISO timestamp from lesson evidence, tolerating legacy values."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 @dataclass(slots=True)
@@ -61,12 +77,21 @@ class PerformanceLearner:
             report.status = "DISABLED_OUTSIDE_PAPER"
             return report
 
+        cutoff = datetime.now(UTC) - timedelta(days=LESSON_EVIDENCE_WINDOW_DAYS)
         async with session_scope() as session:
             trades = (await session.scalars(
-                select(Trade).where(Trade.closed_at.is_not(None)).order_by(Trade.closed_at.desc()).limit(300)
+                select(Trade).where(
+                    Trade.closed_at.is_not(None), Trade.closed_at >= cutoff
+                ).order_by(Trade.closed_at.desc()).limit(300)
             )).all()
         report.trades_analysed = len(trades)
         if len(trades) < MIN_SAMPLE:
+            # Without a meaningful sample there is no evidence to justify any
+            # PAPER adjustment. Drop stale lessons and reset weights so a few
+            # noisy trades can never produce a permanent parameter change.
+            async with session_scope() as session:
+                await self._expire_all(session, "insufficient_sample")
+                await SettingsRepository(session).set(PARAMS_KEY, dict(DEFAULT_PARAMS))
             report.status = "INSUFFICIENT_DATA"
             return report
 
@@ -88,7 +113,15 @@ class PerformanceLearner:
             groups[("session", f"hour_{entry['hour'] // 4 * 4:02d}")].append(entry)
 
         learned: list[dict[str, Any]] = []
+        now = datetime.now(UTC)
         async with session_scope() as session:
+            repo = SettingsRepository(session)
+            cycle = int(await repo.get(CYCLE_KEY, 0) or 0) + 1
+            await repo.set(CYCLE_KEY, cycle)
+            known = (await session.scalars(select(LearningLesson))).all()
+            by_key = {(r.category, r.subject): r for r in known}
+            supported: set[tuple[str, str]] = set()
+
             for (category, subject), items in groups.items():
                 if len(items) < MIN_SAMPLE:
                     continue
@@ -104,29 +137,44 @@ class PerformanceLearner:
                 evidence = {
                     "sample": len(items), "win_rate": round(win_rate, 3),
                     "avg_pnl": round(avg_pnl, 4),
-                    "verified_at": datetime.now(UTC).isoformat(),
+                    "verified_at": now.isoformat(),
+                    "last_support_cycle": cycle,
                 }
-                existing = await session.scalar(
-                    select(LearningLesson).where(
-                        LearningLesson.category == category, LearningLesson.subject == subject
-                    )
-                )
-                if existing is None:
+                row = by_key.get((category, subject))
+                if row is None:
                     session.add(LearningLesson(
                         category=category, subject=subject, rule=rule,
                         evidence=evidence, status="ACTIVE",
                     ))
                 else:
-                    existing.evidence = evidence
-                    existing.rule = rule
+                    row.evidence = evidence
+                    row.rule = rule
+                    row.status = "ACTIVE"
+                supported.add((category, subject))
                 learned.append({
                     "category": category, "subject": subject,
                     "rule": rule, "evidence": evidence,
                 })
 
-        params = await self._derive_params(learned)
-        async with session_scope() as session:
-            repo = SettingsRepository(session)
+            # Lessons whose negative pattern is no longer observed must not
+            # keep suppressing strategy weights forever.
+            for row in known:
+                key = (row.category, row.subject)
+                if row.status != "ACTIVE" or key in supported:
+                    continue
+                if self._is_stale(row.evidence, cycle, now):
+                    evidence = dict(row.evidence or {})
+                    evidence["deactivated_at"] = now.isoformat()
+                    evidence["deactivation_reason"] = "stale_evidence"
+                    row.evidence = evidence
+                    row.status = "EXPIRED"
+                else:
+                    learned.append({
+                        "category": row.category, "subject": row.subject,
+                        "rule": row.rule, "evidence": row.evidence,
+                    })
+
+            params = await self._derive_params(learned)
             await repo.set(PARAMS_KEY, params)
             rows = (await session.scalars(
                 select(LearningLesson).where(LearningLesson.status == "ACTIVE")
@@ -148,6 +196,7 @@ class PerformanceLearner:
             rows = (await session.scalars(
                 select(LearningLesson).order_by(LearningLesson.id.desc()).limit(50)
             )).all()
+        active = [r for r in rows if r.status == "ACTIVE"]
         return LearningReport(
             mode=self.settings.trading_mode.value,
             trades_analysed=0,
@@ -156,15 +205,44 @@ class PerformanceLearner:
                 "rule": r.rule, "evidence": r.evidence, "status": r.status,
             } for r in rows],
             params=params or DEFAULT_PARAMS,
-            status="ACTIVE" if rows else "INSUFFICIENT_DATA",
+            status="ACTIVE" if active else "INSUFFICIENT_DATA",
         )
+
+    @staticmethod
+    def _is_stale(evidence: dict[str, Any] | None, cycle: int, now: datetime) -> bool:
+        """A lesson expires when its evidence has not been refreshed recently."""
+        evidence = evidence or {}
+        last_cycle = int(evidence.get("last_support_cycle") or 0)
+        if last_cycle > 0 and cycle - last_cycle >= LESSON_STALE_CYCLES:
+            return True
+        verified_at = _as_utc(evidence.get("verified_at"))
+        if verified_at is None:
+            return True  # legacy/unknown evidence cannot justify a persistent rule
+        return now - verified_at >= timedelta(days=LESSON_MAX_AGE_DAYS)
+
+    @staticmethod
+    async def _expire_all(session: Any, reason: str) -> None:
+        now = datetime.now(UTC)
+        rows = (await session.scalars(
+            select(LearningLesson).where(LearningLesson.status == "ACTIVE")
+        )).all()
+        for row in rows:
+            evidence = dict(row.evidence or {})
+            evidence["deactivated_at"] = now.isoformat()
+            evidence["deactivation_reason"] = reason
+            row.evidence = evidence
+            row.status = "EXPIRED"
 
     @staticmethod
     async def _derive_params(learned: list[dict[str, Any]]) -> dict[str, Any]:
         params: dict[str, Any] = dict(DEFAULT_PARAMS)
-        params["lessons_count"] = len(learned)
+        applicable = [
+            item for item in learned
+            if int((item.get("evidence") or {}).get("sample") or 0) >= MIN_SAMPLE
+        ]
+        params["lessons_count"] = len(applicable)
         weights: dict[str, float] = {}
-        for item in learned:
+        for item in applicable:
             if item["category"] == "strategy":
                 weights[item["subject"]] = 0.5  # halve, never remove entirely
             if item["category"] == "confidence" and item["subject"] == "low":

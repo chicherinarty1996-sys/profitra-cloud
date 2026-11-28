@@ -8,20 +8,29 @@ the Bybit API secret and forwards only to Bybit V5 hosts.
 ## Scheduled analysis cycle
 
 The one-shot `cycle()` also runs in Yandex Functions (`profitra-cycle`) via the
-`profitra-cycle-10m` timer (`0/10 * ? * * *`). Deploy it with the manual GitHub
-Actions workflow **Deploy PROFITRA cycle to Yandex**, which passes all settings
-from repository secrets/variables. The old 30-minute GitHub Actions schedule is
-disabled, so no Actions minutes are consumed.
+`profitra-cycle-10m` timer (`0/10 * ? * * *`) — every **10 minutes**. Deploy it
+with the manual GitHub Actions workflow **Deploy PROFITRA cycle to Yandex**,
+which passes all settings from repository secrets/variables. GitHub Actions is
+**manual only**; the old 30-minute Actions schedule is disabled, so no Actions
+minutes are consumed by scheduled cycles. Cloudflare Cron runs every **5 minutes**
+for notifications only (no orders).
 
-At 10-minute intervals the function runs at 128 MB in ~17–45 seconds. Observed
-billing after all test invocations was 0.00169 ₽ per 30 days, i.e. effectively
-free. All analysis is deterministic; no LLM provider is contacted.
+At 10-minute intervals the function runs at 128 MB in ~17–45 seconds. Yandex
+requires a billing account (manual top-up without a bank card is possible) and
+invocations are charged by tariff: typically a small amount, but **not guaranteed
+to be zero**. All analysis is deterministic; no LLM provider is contacted.
+
+Current status: PAPER only, **no proven edge**. PAPER entries are exploratory and
+all five strategy families are **RESEARCH/inactive** until explicitly promoted.
+PAPER capital defaults to **5.0** in code (deployed override **10**); costs are
+modelled at **0.26% fee per side**, **0.05% slippage** and **0.02% spread**.
 
 ## Relay cost
 
 Yandex Cloud Functions free tier, every month: 1 000 000 invocations and
 10 GB×hours. This relay is called only in LIVE, a few times per cycle, so it
-stays free. A billing account is required, but a bank card is **not**: choose
+normally fits the free tier — but this is not guaranteed and a billing account
+is required. A bank card is **not** mandatory: choose
 "пополнение вручную" when creating the account (status `PAY_OR_BIND` permits
 free resources).
 

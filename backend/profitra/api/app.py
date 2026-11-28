@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from profitra.api.auth import verify_auth
+from profitra.api.auth import Principal, verify_auth
 from profitra.application import ProfitRaApplication
 from profitra.config import Settings, get_settings
 from profitra.core.errors import ProfitRaError
@@ -31,7 +31,9 @@ class BacktestRequest(BaseModel):
 
 
 class LiveApprovalRequest(BaseModel):
-    user_id: int
+    # Legacy clients may still send user_id; it can only select an already
+    # allow-listed owner, never grant authority by itself.
+    user_id: int | None = None
     confirm_phrase: str = Field(default="", max_length=100)
 
 
@@ -39,6 +41,16 @@ class StrategyStatusRequest(BaseModel):
     status: str
     confirm_phrase: str = Field(default="", max_length=100)
     reason: str = Field(default="", max_length=300)
+
+
+async def _audit(
+    actor: str, action: str, target: str, after: dict[str, Any], *, outcome: str = "OK"
+) -> None:
+    """Every state-changing control leaves a durable, attributable audit trail."""
+    async with session_scope() as session:
+        await EventRepository(session).audit(
+            actor=actor, action=action, target=target, after=after, outcome=outcome,
+        )
 
 
 @asynccontextmanager
@@ -76,28 +88,70 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
 
     @router.get("/system/health")
     async def system_health() -> dict[str, Any]:
-        return await application.health()
+        report = await application.health()
+        # Public endpoint: never return raw exception/detail strings from checks.
+        components = []
+        for component in report["components"]:
+            if isinstance(component, dict):
+                name, healthy = component.get("name"), component.get("healthy")
+            else:
+                name, healthy = component.name, component.healthy
+            components.append({"name": name, "healthy": bool(healthy)})
+        return {
+            "healthy": bool(report["healthy"]),
+            "status": report["status"],
+            "components": components,
+        }
 
     @router.post("/system/pause", dependencies=protected)
-    async def pause(body: ControlRequest) -> dict[str, Any]:
-        await application.lifecycle.pause(body.reason)
+    async def pause(
+        body: ControlRequest, principal: Principal = Depends(verify_auth)
+    ) -> dict[str, Any]:
+        try:
+            await application.lifecycle.pause(body.reason)
+        except ProfitRaError as exc:
+            await _audit(principal.actor, "API_SYSTEM_PAUSED", "lifecycle",
+                         {"reason": body.reason, "error": exc.message}, outcome="DENIED")
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
+        await _audit(principal.actor, "API_SYSTEM_PAUSED", "lifecycle",
+                     {"status": application.lifecycle.status.value, "reason": body.reason})
         return {"status": application.lifecycle.status.value, "reason": body.reason}
 
     @router.post("/system/resume", dependencies=protected)
-    async def resume() -> dict[str, Any]:
-        await application.lifecycle.resume()
+    async def resume(principal: Principal = Depends(verify_auth)) -> dict[str, Any]:
+        try:
+            await application.lifecycle.resume()
+        except ProfitRaError as exc:
+            await _audit(principal.actor, "API_SYSTEM_RESUMED", "lifecycle",
+                         {"error": exc.message}, outcome="DENIED")
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
+        await _audit(principal.actor, "API_SYSTEM_RESUMED", "lifecycle",
+                     {"status": application.lifecycle.status.value})
         return {"status": application.lifecycle.status.value}
 
     @router.post("/system/stop", dependencies=protected)
-    async def emergency_stop(body: ControlRequest) -> dict[str, Any]:
+    async def emergency_stop(
+        body: ControlRequest, principal: Principal = Depends(verify_auth)
+    ) -> dict[str, Any]:
         await application.lifecycle.emergency_stop(body.reason)
+        await _audit(principal.actor, "API_EMERGENCY_STOP", "lifecycle",
+                     {"status": application.lifecycle.status.value, "reason": body.reason})
         return {"status": application.lifecycle.status.value, "reason": body.reason}
 
     @router.post("/system/reset-stop", dependencies=protected)
-    async def reset_stop(confirmation: ControlRequest) -> dict[str, Any]:
-        await application.lifecycle.reset_emergency_stop(
-            owner_confirmed=confirmation.reason.strip().lower() == "owner confirmed"
-        )
+    async def reset_stop(
+        confirmation: ControlRequest, principal: Principal = Depends(verify_auth)
+    ) -> dict[str, Any]:
+        try:
+            await application.lifecycle.reset_emergency_stop(
+                owner_confirmed=confirmation.reason.strip().lower() == "owner confirmed"
+            )
+        except ProfitRaError as exc:
+            await _audit(principal.actor, "API_EMERGENCY_STOP_RESET", "lifecycle",
+                         {"error": exc.message}, outcome="DENIED")
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
+        await _audit(principal.actor, "API_EMERGENCY_STOP_RESET", "lifecycle",
+                     {"status": application.lifecycle.status.value})
         return {"status": application.lifecycle.status.value}
 
     @router.get("/system/mode", dependencies=protected)
@@ -109,23 +163,62 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
         }
 
     @router.post("/system/mode", dependencies=protected)
-    async def switch_mode(body: ControlRequest) -> dict[str, Any]:
-        if body.reason.strip().upper() not in ("PAPER", "LIVE"):
+    async def switch_mode(
+        body: ControlRequest, principal: Principal = Depends(verify_auth)
+    ) -> dict[str, Any]:
+        mode = body.reason.strip().upper()
+        if mode not in ("PAPER", "LIVE"):
             raise HTTPException(400, "reason must be PAPER or LIVE")
         try:
-            return await application.lifecycle.request_mode(body.reason.strip(), user_id=0, api_owner=True)
+            result = await application.lifecycle.request_mode(mode, user_id=0, api_owner=True)
         except ProfitRaError as exc:
+            await _audit(principal.actor, "API_TRADING_MODE_CHANGE", "runtime_trading_mode",
+                         {"mode": mode, "error": exc.message}, outcome="DENIED")
             raise HTTPException(status_code=400, detail=exc.public()) from exc
+        await _audit(principal.actor, "API_TRADING_MODE_CHANGE", "runtime_trading_mode",
+                     {"mode": result["mode"]})
+        return result
 
     @router.post("/system/cycle", dependencies=protected)
-    async def run_cycle() -> dict[str, Any]:
-        return await application.cycle()
+    async def run_cycle(principal: Principal = Depends(verify_auth)) -> dict[str, Any]:
+        result = await application.cycle()
+        await _audit(principal.actor, "API_CYCLE_TRIGGERED", "system",
+                     {"opportunities": result.get("opportunities", 0),
+                      "submitted": result.get("submitted", 0)})
+        return result
 
     @router.post("/system/live-approval", dependencies=protected)
-    async def live_approval(body: LiveApprovalRequest) -> dict[str, Any]:
+    async def live_approval(
+        body: LiveApprovalRequest, principal: Principal = Depends(verify_auth)
+    ) -> dict[str, Any]:
         if body.confirm_phrase.strip().upper() != "I ACCEPT THE RISK OF LIVE TRADING":
             raise HTTPException(status_code=400, detail="confirmation phrase does not match")
-        return await application.risk.approve_live_owner(user_id=body.user_id)
+        owners = settings.allowed_telegram_user_ids
+        if not owners:
+            # Without an owner allow-list there is no trusted actor to bind the
+            # approval to. Fail closed instead of accepting an arbitrary id.
+            await _audit(principal.actor, "API_LIVE_APPROVAL", "system_state",
+                         {"user_id": body.user_id}, outcome="DENIED")
+            raise HTTPException(status_code=403, detail="no owner allow-list configured; LIVE approval is closed")
+        if body.user_id is None:
+            if len(owners) != 1:
+                raise HTTPException(status_code=400, detail="user_id is required when multiple owners are configured")
+            owner_id = next(iter(owners))
+        elif body.user_id not in owners:
+            await _audit(principal.actor, "API_LIVE_APPROVAL", "system_state",
+                         {"user_id": body.user_id}, outcome="DENIED")
+            raise HTTPException(status_code=403, detail="user is not in the owner allow-list")
+        else:
+            owner_id = body.user_id
+        try:
+            result = await application.risk.approve_live_owner(user_id=owner_id)
+        except ProfitRaError as exc:
+            await _audit(principal.actor, "API_LIVE_APPROVAL", "system_state",
+                         {"user_id": owner_id, "error": exc.message}, outcome="DENIED")
+            raise HTTPException(status_code=400, detail=exc.public()) from exc
+        await _audit(principal.actor, "API_LIVE_APPROVAL", "system_state",
+                     {"owner_id": owner_id, "eligible": result.get("eligible", False)})
+        return result
 
     # -------------------------------------------------------------- portfolio
     @router.get("/portfolio", dependencies=protected)

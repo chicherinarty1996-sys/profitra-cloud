@@ -50,13 +50,15 @@ class ExecutionEngine:
         *,
         min_order_size: float = 0.0,
         fee_pct: float = 0.26,
+        prices: dict[str, float] | None = None,
     ) -> ExecutionResult:
         duplicate = await self._is_duplicate(intent)
         if duplicate:
             raise DuplicateOrderError("order intent was already submitted")
 
         context = await self.portfolio.risk_context(
-            ticker=ticker, min_order_size=min_order_size, fee_pct=fee_pct, duplicate=False
+            ticker=ticker, min_order_size=min_order_size, fee_pct=fee_pct,
+            duplicate=False, prices=prices, mode=intent.mode,
         )
         decision = await self.risk.evaluate(intent, context)
         if not decision.approved:
@@ -73,20 +75,26 @@ class ExecutionEngine:
         *,
         reason: str = "strategy exit",
         min_order_size: float = 0.0,
+        prices: dict[str, float] | None = None,
     ) -> ExecutionResult:
         async with session_scope() as session:
             position = await session.get(Position, position_id)
             if position is None or position.status != "OPEN":
                 raise ProfitRaError("position is not open", details={"position_id": position_id})
             symbol, amount, mode = position.instrument, position.amount, position.mode
+        reference = float(ticker.last) if ticker and float(getattr(ticker, "last", 0)) > 0 else float(
+            (prices or {}).get(symbol, 0)
+        )
+        if reference <= 0:
+            raise ProfitRaError("no usable quote to close position", details={"position_id": position_id})
         intent = OrderIntent(
             symbol=symbol, side="SELL", amount=amount,
-            reference_price=ticker.last, mode=mode, order_type="MARKET",
+            reference_price=reference, mode=mode, order_type="MARKET",
             rationale=reason, strategy_id="risk_exit",
             id=f"{position_id}:close:{uuid.uuid4().hex[:8]}",
             meta={"closing": True, "position_id": position_id},
         )
-        result = await self.submit(intent, ticker, min_order_size=min_order_size)
+        result = await self.submit(intent, ticker, min_order_size=min_order_size, prices=prices)
         if result.status in ("BLOCKED", "REJECTED"):
             # Risk-reducing exits must still respect Risk Manager, but an operator
             # can always use Emergency Stop / manual position management.
@@ -120,6 +128,48 @@ class ExecutionEngine:
         return results
 
     # ------------------------------------------------------------------ internal
+    async def _apply_fill(self, intent: OrderIntent, fill: Fill) -> None:
+        """Reflect a fill in the portfolio according to the order side.
+
+        A SELL closes (or reduces) an existing position; it must never create
+        a new BUY position or debit cash a second time.
+        """
+        if intent.side == "BUY":
+            await self.portfolio.open_position(intent, fill)
+            return
+        if intent.side != "SELL":
+            raise ProfitRaError("unsupported order side", details={"side": intent.side})
+        position_id = str(intent.meta.get("position_id") or "")
+        if not position_id:
+            raise ProfitRaError("close intent has no position_id",
+                                details={"intent_id": intent.id})
+        if fill.amount <= 0:
+            return
+        async with session_scope() as session:
+            row = await session.get(Position, position_id)
+            if row is None or row.status != "OPEN":
+                logger.warning("SELL fill ignored: position is not open", extra={
+                    "position_id": position_id, "order": intent.id,
+                })
+                return
+            available = float(row.amount)
+        amount = min(fill.amount, available)
+        await self.portfolio.sell_partial(
+            position_id, amount=amount, exit_price=fill.price, fee=fill.fee,
+            reason=intent.rationale or "strategy exit",
+        )
+        if amount < fill.amount:
+            ratio = amount / fill.amount
+            async with session_scope() as session:
+                row = await session.get(PaperOrder, intent.id)
+                if row is not None:
+                    row.amount = amount
+                    row.filled_amount = amount
+                    row.fees = row.fees * ratio
+            logger.warning("SELL fill exceeded open amount; sold only the remainder", extra={
+                "position_id": position_id, "requested": fill.amount, "sold": amount,
+            })
+
     async def _is_duplicate(self, intent: OrderIntent) -> bool:
         async with session_scope() as session:
             if intent.mode == "PAPER":
@@ -146,7 +196,7 @@ class ExecutionEngine:
             ))
         await self.bus.emit(EventType.ORDER_SUBMITTED, intent=intent.as_dict(), mode="PAPER")
         if fill.status in ("FILLED", "PARTIAL"):
-            await self.portfolio.open_position(intent, fill)
+            await self._apply_fill(intent, fill)
             return ExecutionResult(intent=intent, fill=fill, status=fill.status, reason=fill.detail)
         return ExecutionResult(intent=intent, fill=fill, status=fill.status, reason=fill.detail)
 
@@ -203,5 +253,5 @@ class ExecutionEngine:
             exchange_order_id=record.get("exchange_order_id"),
         )
         if status == "FILLED" and fill.amount > 0:
-            await self.portfolio.open_position(intent, fill)
+            await self._apply_fill(intent, fill)
         return ExecutionResult(intent=intent, fill=fill, status=status, reconciled=False)

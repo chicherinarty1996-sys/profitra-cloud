@@ -100,6 +100,52 @@ async def test_risk_reducing_close_is_allowed(bus):
     assert decision.details["is_risk_reducing_close"] is True
 
 
+async def test_risk_reducing_close_allowed_with_low_cash_and_dust(bus):
+    risk = await make_risk(bus)
+    ctx = await base_context(
+        positions=[{"symbol": "BTC/USDT", "amount": 0.005, "entry_price": 100.0}],
+        cash=0.0,
+    )
+    decision = await risk.evaluate(
+        intent(side="SELL", amount=0.005, meta={"closing": True}), ctx
+    )
+    assert decision.approved, decision.reason
+    assert decision.checks["sufficient_balance"] is True
+    assert decision.checks["minimum_notional"] is True
+
+
+async def test_runtime_mode_mismatch_blocks_order(bus):
+    risk = await make_risk(bus)
+
+    async def live_mode():
+        return "LIVE"
+
+    risk.lifecycle.effective_mode = live_mode  # type: ignore[method-assign]
+    decision = await risk.evaluate(intent(), await base_context())
+    assert not decision.approved
+    assert decision.checks["runtime_mode_match"] is False
+
+
+async def test_oversized_and_cross_mode_close_blocked(bus):
+    risk = await make_risk(bus)
+    ctx = await base_context(
+        positions=[
+            {"symbol": "BTC/USDT", "amount": 0.1, "entry_price": 100.0, "mode": "PAPER"}
+        ],
+        cash=100.0,
+    )
+    oversized = await risk.evaluate(
+        intent(side="SELL", amount=0.2, meta={"closing": True}), ctx
+    )
+    assert not oversized.approved
+    assert oversized.checks["close_amount_within_position"] is False
+    cross_mode = await risk.evaluate(
+        intent(side="SELL", amount=0.1, mode="LIVE", meta={"closing": True}), ctx
+    )
+    assert not cross_mode.approved
+    assert cross_mode.checks["no_short_selling"] is False
+
+
 async def test_paused_system_blocks_all_orders(bus):
     risk = await make_risk(bus)
     await risk.lifecycle.pause("maintenance")

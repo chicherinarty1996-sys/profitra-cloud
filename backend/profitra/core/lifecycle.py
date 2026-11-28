@@ -57,6 +57,8 @@ class LifecycleManager:
         self.settings = settings or get_settings()
         self.bus = bus or EventBus()
         self.status = SystemStatus.INITIALIZING
+        self.pause_reason: str | None = None
+        self.emergency_reason: str | None = None
         self.components: dict[str, _Component] = {}
         self.last_health: list[HealthReport] = []
         self._lock = asyncio.Lock()
@@ -65,13 +67,36 @@ class LifecycleManager:
         self.components[name] = _Component(name=name, check=check, critical=critical)
 
     async def start(self) -> None:
+        """Start, without ever reviving a persisted halt.
+
+        Cloud workers build a fresh manager and call initialize() every cycle;
+        the database, not a fresh in-memory default, is authoritative for a
+        halted system. Only the owner-gated resume/reset paths may clear it.
+        """
         async with self._lock:
-            await self._transition(SystemStatus.RUNNING, reason="system started")
             async with session_scope() as session:
                 state = await StateRepository(session).get()
+                try:
+                    persisted = SystemStatus(state.status)
+                except ValueError:
+                    persisted = SystemStatus.INITIALIZING
+                halted = persisted in (
+                    SystemStatus.EMERGENCY_STOPPED, SystemStatus.PAUSED, SystemStatus.STOPPED
+                )
+                self.pause_reason = state.pause_reason
+                self.emergency_reason = state.emergency_reason
                 if state.paper_started_at is None:
                     state.paper_started_at = utcnow()
                 state.trading_mode = self.settings.trading_mode.value
+            if halted:
+                self.status = persisted
+                logger.info("restored persisted lifecycle state", extra={
+                    "status": self.status.value,
+                    "pause_reason": self.pause_reason,
+                    "emergency_reason": self.emergency_reason,
+                })
+            else:
+                await self._transition(SystemStatus.RUNNING, reason="system started")
             await self.bus.emit(EventType.SYSTEM_STARTED, status=self.status.value)
 
     async def health_check(self) -> list[HealthReport]:
@@ -104,12 +129,14 @@ class LifecycleManager:
 
     async def pause(self, reason: str = "operator request") -> None:
         async with self._lock:
+            if self.status == SystemStatus.EMERGENCY_STOPPED:
+                raise TradingHaltedError("emergency stop requires manual reset by the owner")
             await self._transition(SystemStatus.PAUSED, reason=reason, pause_reason=reason)
             await self.bus.emit(EventType.SYSTEM_PAUSED, reason=reason)
 
     async def resume(self) -> None:
         async with self._lock:
-            if self.status == SystemStatus.EMERGENCY_STOPPED:
+            if self.status == SystemStatus.EMERGENCY_STOPPED or self.emergency_reason:
                 raise TradingHaltedError("emergency stop requires manual reset by the owner")
             unhealthy = [r.name for r in self.last_health if not r.healthy and r.critical]
             if unhealthy:
@@ -272,12 +299,17 @@ class LifecycleManager:
     async def _transition(self, new_status: SystemStatus, *, reason: str, **extra: Any) -> None:
         old = self.status
         self.status = new_status
+        fields: dict[str, Any] = {"status": new_status.value, "trading_mode": self.settings.trading_mode.value}
+        for key in ("pause_reason", "emergency_reason"):
+            if key in extra:
+                fields[key] = extra[key]
+                setattr(self, key, extra[key])
+            elif new_status in (SystemStatus.RUNNING, SystemStatus.DEGRADED):
+                # A live state must not carry a stale halt reason forward.
+                fields[key] = None
+                setattr(self, key, None)
         async with session_scope() as session:
             repo = StateRepository(session)
-            fields: dict[str, Any] = {"status": new_status.value, "trading_mode": self.settings.trading_mode.value}
-            for key in ("pause_reason", "emergency_reason"):
-                if key in extra:
-                    fields[key] = extra[key]
             await repo.update(**fields)
             await EventRepository(session).system_event(
                 level="INFO" if new_status != SystemStatus.EMERGENCY_STOPPED else "CRITICAL",

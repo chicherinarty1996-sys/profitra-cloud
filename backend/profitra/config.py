@@ -29,6 +29,14 @@ class TradingMode(StrEnum):
     LIVE = "LIVE"
 
 
+# Shared transaction-cost assumptions (percent of notional). PAPER execution,
+# backtests and market-data metadata must use the same numbers so reported PnL
+# is comparable and no component quietly assumes cheaper fills than another.
+DEFAULT_FEE_PCT = 0.26
+DEFAULT_SLIPPAGE_PCT = 0.05
+DEFAULT_SPREAD_PCT = 0.02
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PROFITRA_",
@@ -113,6 +121,11 @@ class Settings(BaseSettings):
     paper_consensus_min: float = 0.25
     paper_position_pct: float = 0.10
     paper_min_confidence: float = 0.40
+
+    # Shared cost assumptions (percent) — defaults match PAPER execution
+    fee_pct: float = Field(default=DEFAULT_FEE_PCT, ge=0)
+    slippage_pct: float = Field(default=DEFAULT_SLIPPAGE_PCT, ge=0)
+    spread_pct: float = Field(default=DEFAULT_SPREAD_PCT, ge=0)
 
     # Adaptive ATR engine
     atr_period: int = 14
@@ -202,6 +215,11 @@ class Settings(BaseSettings):
             "exchange_public": self.exchange_public,
             "exchange_private": self.exchange_private,
             "bybit_testnet": self.bybit_testnet,
+            "costs_pct": {
+                "fee": self.fee_pct,
+                "slippage": self.slippage_pct,
+                "spread": self.spread_pct,
+            },
             "risk_limits": {
                 "risk_per_trade_pct": self.risk_per_trade_pct,
                 "risk_daily_loss_pct": self.risk_daily_loss_pct,

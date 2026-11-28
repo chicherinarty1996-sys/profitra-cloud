@@ -7,10 +7,9 @@ snapshot in D1 and queues control commands for the scheduled GitHub Actions run.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from urllib.parse import urlparse
-
-from workers import Response, WorkerEntrypoint, fetch
 
 from formatting import (
     bottom_keyboard,
@@ -18,6 +17,19 @@ from formatting import (
     format_trade_event,
     handle_command,
 )
+from workers import Response, WorkerEntrypoint, fetch
+
+PENDING_TTL = timedelta(minutes=15)
+SNAPSHOT_TTL = timedelta(minutes=20)
+
+API_COMMANDS = {
+    "system/pause": "pause",
+    "system/resume": "resume",
+    "system/stop": "stop",
+    "system/reset-stop": "reset_stop",
+    "learning/promote": "learning_promote",
+    "markets/scanner/run": "scan",
+}
 
 
 def _allowed(user_id: object, raw_list: str) -> bool:
@@ -27,6 +39,46 @@ def _allowed(user_id: object, raw_list: str) -> bool:
         return False
     allowed = {int(x) for x in raw_list.split(",") if x.strip().lstrip("-").isdigit()}
     return uid in allowed
+
+
+def _text(value: object) -> str:
+    return str(value) if value is not None else ""
+
+
+def _field(obj: object, key: str) -> object:
+    """Read a D1 field from either a Python mapping or a Workers JS proxy."""
+    value = getattr(obj, key, None)
+    if value is None and isinstance(obj, dict):
+        value = obj.get(key)
+    return value
+
+
+def _parse_ts(value: object) -> datetime | None:
+    raw = _text(value).strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+def _is_stale(value: object, ttl: timedelta) -> bool:
+    parsed = _parse_ts(value)
+    return parsed is None or datetime.now(UTC) - parsed > ttl
+
+
+def _changes(result: object) -> int | None:
+    """Rows written by a D1 run() call, or None when the client does not report it."""
+    for obj in (result, _field(result, "meta")):
+        for key in ("changes", "rows_written"):
+            value = _field(obj, key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+    return None
 
 
 async def _post(token: str, method: str, body: dict) -> None:
@@ -81,7 +133,9 @@ class Default(WorkerEntrypoint):
             })
 
         if path == "/cron":
-            if request.headers.get("x-profitra-token") != getattr(self.env, "READ_TOKEN", ""):
+            expected = _text(getattr(self.env, "READ_TOKEN", ""))
+            supplied = _text(request.headers.get("x-profitra-token"))
+            if not expected or not compare_digest(supplied.encode(), expected.encode()):
                 return Response("Unauthorized", status=401)
             return Response.json(await self._notify_trades())
 
@@ -110,19 +164,46 @@ class Default(WorkerEntrypoint):
                     await _send(token, int(chat_id), format_trade_event(item), bottom=True)
                 await self.env.DB.prepare(
                     "UPDATE trade_events SET notified = 1 WHERE id = ?"
-                ).bind(getattr(row, "id")).run()
+                ).bind(_field(row, "id")).run()
                 sent += 1
             except Exception as exc:  # noqa: BLE001 - keep cron alive on one bad row
                 print(f"trade notification failed: {type(exc).__name__}")
         return {"sent": sent}
 
     async def _telegram(self, request, secret: str):
-        if secret != getattr(self.env, "WEBHOOK_SECRET", ""):
+        expected = _text(getattr(self.env, "WEBHOOK_SECRET", ""))
+        if not expected or not compare_digest(_text(secret).encode(), expected.encode()):
             return Response("Unauthorized", status=401)
+
+        # Telegram's own secret_token header is optional, but if configured it
+        # must match — an empty or missing header is never accepted.
+        webhook_token = _text(getattr(self.env, "TELEGRAM_WEBHOOK_SECRET_TOKEN", ""))
+        if webhook_token and not compare_digest(
+            _text(request.headers.get("x-telegram-bot-api-secret-token")).encode(),
+            webhook_token.encode(),
+        ):
+            return Response("Unauthorized", status=401)
+
         try:
             update = json.loads(await request.text())
         except Exception:
             return Response("Bad request", status=400)
+        if not isinstance(update, dict):
+            return Response("Bad request", status=400)
+
+        # Telegram retries deliveries: remember each update_id before doing any
+        # work so a retry never queues a second command.
+        update_id = update.get("update_id")
+        if update_id is not None:
+            try:
+                result = await self.env.DB.prepare(
+                    "INSERT OR IGNORE INTO telegram_updates (update_id, ts) VALUES (?, ?)"
+                ).bind(str(update_id), datetime.now(UTC).isoformat()).run()
+                written = _changes(result)
+            except Exception:  # noqa: BLE001 - keep serving if the dedupe table is missing
+                written = None
+            if written == 0:
+                return Response.json({"ok": True, "duplicate": True})
 
         token = getattr(self.env, "TELEGRAM_BOT_TOKEN", "")
         state = await self._state()
@@ -147,10 +228,13 @@ class Default(WorkerEntrypoint):
                 )
             elif data in ("mode:paper", "mode:live"):
                 command = "/mode"
-                reply, _, keyboard = handle_command(
-                    command, state, allowed=_allowed(user_id, allowed_raw)
-                )
-                if data == "mode:live" and not (state.get("system/mode") or {}).get("eligibility", {}).get("eligible"):
+                allowed = _allowed(user_id, allowed_raw)
+                reply, _, keyboard = handle_command(command, state, allowed=allowed)
+                if not allowed:
+                    queued = None  # handle_command already returned the deny reply
+                elif data == "mode:live" and not (state.get("system/mode") or {}).get(
+                    "eligibility", {}
+                ).get("eligible"):
                     queued = None
                     reply = "⛔ Переход в LIVE заблокирован: не все ворота безопасности открыты.\n\n" + reply
                 else:
@@ -162,10 +246,11 @@ class Default(WorkerEntrypoint):
                     )
             elif data == "learning:promote":
                 command = "/mode"
-                reply, _, keyboard = handle_command(
-                    command, state, allowed=_allowed(user_id, allowed_raw)
-                )
-                if not (state.get("system/mode") or {}).get("eligibility", {}).get("eligible"):
+                allowed = _allowed(user_id, allowed_raw)
+                reply, _, keyboard = handle_command(command, state, allowed=allowed)
+                if not allowed:
+                    queued = None
+                elif not (state.get("system/mode") or {}).get("eligibility", {}).get("eligible"):
                     queued = None
                     reply = "⛔ Перенос уроков в LIVE заблокирован: ворота LIVE закрыты.\n\n" + reply
                 else:
@@ -200,11 +285,12 @@ class Default(WorkerEntrypoint):
             return Response.json({"ok": True})
 
         message = update.get("message") or {}
-        print(f"update chat={message.get('chat', {}).get('id')} user={(message.get('from') or {}).get('id')} "
-              f"text={message.get('text')}")
         text = command_from_text(str(message.get("text") or ""))
         user_id = (message.get("from") or {}).get("id")
         chat_id = (message.get("chat") or {}).get("id")
+        # Never log message text: it may contain owner confirmations or secrets.
+        command = text.split(maxsplit=1)[0] if text.startswith("/") else "-"
+        print(f"telegram update user={user_id} command={command}")
 
         queued_args = ""
         pending = await self._get_pending(user_id) if not text.startswith("/") else None
@@ -246,23 +332,26 @@ class Default(WorkerEntrypoint):
             return
         await self.env.DB.prepare(
             "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
-        ).bind(command, args or str(user_id), datetime.now(timezone.utc).isoformat()).run()
+        ).bind(command, args or str(user_id), datetime.now(UTC).isoformat()).run()
 
     async def _set_pending(self, user_id: object, action: str, payload: str) -> None:
         await self.env.DB.prepare(
             "INSERT INTO pending_actions (user_id, action, payload, created_at) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET action=excluded.action, "
             "payload=excluded.payload, created_at=excluded.created_at"
-        ).bind(str(user_id), action, payload, datetime.now(timezone.utc).isoformat()).run()
+        ).bind(str(user_id), action, payload, datetime.now(UTC).isoformat()).run()
 
     async def _get_pending(self, user_id: object) -> dict | None:
         rows = await self.env.DB.prepare(
-            "SELECT action, payload FROM pending_actions WHERE user_id = ?"
+            "SELECT action, payload, created_at FROM pending_actions WHERE user_id = ?"
         ).bind(str(user_id)).run()
         if not rows.results:
             return None
         row = rows.results[0]
-        return {"action": row.action, "payload": row.payload}
+        if _is_stale(_field(row, "created_at"), PENDING_TTL):
+            await self._clear_pending(user_id)
+            return None
+        return {"action": _field(row, "action"), "payload": _field(row, "payload")}
 
     async def _clear_pending(self, user_id: object) -> None:
         await self.env.DB.prepare(
@@ -270,22 +359,65 @@ class Default(WorkerEntrypoint):
         ).bind(str(user_id)).run()
 
     async def _api(self, request, key: str):
-        expected = getattr(self.env, "READ_TOKEN", "")
-        supplied = request.headers.get("x-profitra-token", "")
-        if not expected or supplied != expected:
+        expected = _text(getattr(self.env, "READ_TOKEN", ""))
+        supplied = _text(request.headers.get("x-profitra-token"))
+        if not expected or not compare_digest(supplied.encode(), expected.encode()):
             return Response("Unauthorized", status=401)
+
+        headers = {"Access-Control-Allow-Origin": "*"}
+        if request.method == "POST":
+            return await self._post_command(request, key)
+
         payload = await self._state()
         if key == "health":
+            ts = _field(payload.get("meta") or {}, "ts")
             return Response.json({
                 "healthy": True,
                 "status": ((payload.get("system/status") or {}).get("system") or {}).get("status", "UNKNOWN"),
                 "components": [],
-            }, headers={"Access-Control-Allow-Origin": "*"})
+                "meta": {"ts": ts, "stale": _is_stale(ts, SNAPSHOT_TTL)},
+            }, headers=headers)
         if key == "state":
-            return Response.json(payload, headers={"Access-Control-Allow-Origin": "*"})
+            return Response.json(payload, headers=headers)
         if key in payload:
-            return Response.json(payload[key], headers={"Access-Control-Allow-Origin": "*"})
+            return Response.json(payload[key], headers=headers)
         return Response("Not found", status=404)
+
+    async def _post_command(self, request, key: str):
+        """Queue a frontend command; the same token gates reads and writes."""
+        command = API_COMMANDS.get(key)
+        if command is None and key != "system/mode":
+            return Response("Not found", status=404)
+        try:
+            body = json.loads(await request.text() or "{}")
+        except (ValueError, TypeError):
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        reason = _text(body.get("reason")).strip()[:200]
+
+        if key == "system/mode":
+            mode = reason.upper()
+            if mode not in ("PAPER", "LIVE"):
+                return Response("Bad request: reason must be PAPER or LIVE", status=400)
+            command = "mode_paper" if mode == "PAPER" else "mode_live"
+        elif key == "system/reset-stop" and reason.lower() != "owner confirmed":
+            return Response("Bad request: owner confirmation required", status=400)
+
+        args = _text(body.get("args") or reason)[:200]
+        if command in ("mode_paper", "mode_live", "learning_promote") and not args.strip().isdigit():
+            # The runner attributes these commands to an owner id in args. API
+            # calls are token-gated, so use the configured owner when omitted.
+            args = next(
+                (x.strip() for x in _text(getattr(self.env, "ALLOWED_USER_IDS", "")).split(",")
+                 if x.strip().isdigit()),
+                "",
+            )
+        await self._queue(command, "", args)
+        return Response.json(
+            {"queued": command, "status": "PENDING"},
+            headers={"Access-Control-Allow-Origin": "*"},
+        )
 
     async def _state(self) -> dict:
         row = await self.env.DB.prepare(

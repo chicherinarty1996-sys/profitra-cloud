@@ -23,7 +23,6 @@ from profitra.core.logging import get_logger, setup_logging
 from profitra.core.utils import utcnow
 from profitra.db.backup import BackupManager
 from profitra.db.base import create_tables, init_engine, session_scope
-from profitra.db.models import PaperOrder
 from profitra.db.models import Position as PositionRow
 from profitra.db.repositories import SettingsRepository, StateRepository
 from profitra.exchanges.bybit import BybitPrivateAdapter
@@ -174,18 +173,27 @@ class ProfitRaApplication:
         price = ticker.last
         if price <= 0:
             raise ProfitRaError("no fresh quote for manual sell")
-        fee = price * amount * 0.001
-        pnl = await self.portfolio.sell_partial(
-            position_id, amount=amount, exit_price=price, fee=fee, reason="manual sell"
+        instrument = await self._instrument(symbol)
+        prices = await self.portfolio.latest_prices()
+        realized_before = (await self.portfolio.state(prices)).realized_pnl
+        intent = OrderIntent(
+            symbol=symbol, side="SELL", amount=amount, reference_price=price,
+            mode=await self.lifecycle.effective_mode(), order_type="MARKET",
+            strategy_id="manual", rationale="manual sell",
+            meta={"closing": True, "position_id": position_id, "manual": True},
         )
-        order_id = uuid4().hex
-        async with session_scope() as session:
-            session.add(PaperOrder(
-                id=order_id, intent_id=order_id, instrument=symbol, side="SELL",
-                order_type="MARKET", amount=amount, price=price, status="FILLED",
-                filled_amount=amount, avg_fill_price=price, fees=fee,
-                reason={"rationale": "manual sell", "strategy_id": "manual"},
-            ))
+        result = await self.execution.submit(
+            intent, ticker,
+            min_order_size=instrument.get("min_order_size", 0.0),
+            fee_pct=instrument.get("fee_pct", 0.26),
+            prices=prices,
+        )
+        if result.status not in ("FILLED", "PARTIAL") or result.fill is None:
+            raise ProfitRaError(f"manual sell was not executed: {result.reason or result.status}")
+        filled_amount = result.fill.amount
+        price = result.fill.price
+        realized_after = (await self.portfolio.state(prices)).realized_pnl
+        pnl = realized_after - realized_before
         until = utcnow() + timedelta(minutes=self.settings.manual_sell_cooldown_minutes)
         async with session_scope() as session:
             await SettingsRepository(session).set(self.COOLDOWN_KEY, until.isoformat())
@@ -193,7 +201,7 @@ class ProfitRaApplication:
             "symbol": symbol, "amount": amount, "cooldown_until": until.isoformat(),
         })
         return {
-            "symbol": symbol, "amount": amount, "price": price,
+            "symbol": symbol, "amount": filled_amount, "price": price,
             "pnl": round(pnl, 6), "cooldown_until": until.isoformat(),
         }
 
@@ -219,12 +227,18 @@ class ProfitRaApplication:
                 t0 = clock()
                 opportunities = await self.scanner.scan(force=True, min_score=min_score)
                 result["opportunities"] = len(opportunities)
+                async with session_scope() as session:
+                    await StateRepository(session).update(last_scan_at=started)
                 if profile:
                     print(f"PROFILE scan {clock() - t0:.1f}", flush=True)
                 t0 = clock()
                 prices = await self.portfolio.latest_prices()
                 tickers = {o.symbol: o.ticker for o in opportunities}
-                result["closed"] = await self._manage_positions(prices, tickers)
+                try:
+                    result["closed"] = await self._manage_positions(prices, tickers)
+                except Exception as exc:  # noqa: BLE001 - keep the cycle alive
+                    result["errors"].append({"stage": "exits", "message": str(exc)[:200]})
+                    logger.warning("position management failed", extra={"error": str(exc)[:200]})
                 if profile:
                     print(f"PROFILE manage {clock() - t0:.1f}", flush=True)
                 t0 = clock()
@@ -235,13 +249,21 @@ class ProfitRaApplication:
                     result["pairs"] = 0
                     result["grid_adds"] = 0
                 else:
-                    result["pairs"] = await self._process_pairs(prices, result)
-                    result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
+                    try:
+                        result["pairs"] = await self._process_pairs(prices, result)
+                    except Exception as exc:  # noqa: BLE001 - keep the cycle alive
+                        result["errors"].append({"stage": "pairs", "message": str(exc)[:200]})
+                        result["pairs"] = 0
+                    try:
+                        result["grid_adds"] = await self._manage_grid_entries(prices, tickers)
+                    except Exception as exc:  # noqa: BLE001 - keep the cycle alive
+                        result["errors"].append({"stage": "grid", "message": str(exc)[:200]})
+                        result["grid_adds"] = 0
                 if profile:
                     print(f"PROFILE pairs_grid {clock() - t0:.1f}", flush=True)
                 t0 = clock()
                 if not cooldown:
-                    cycle_state = await self.portfolio.state(prices)
+                    cycle_state = await self.portfolio.state(prices, mode=await self.lifecycle.effective_mode())
                     for opportunity in opportunities[:self.settings.max_opportunities_per_cycle]:
                         try:
                             await self._process_opportunity(opportunity, prices, result, state=cycle_state)
@@ -252,7 +274,7 @@ class ProfitRaApplication:
                 if profile:
                     print(f"PROFILE proposals {clock() - t0:.1f}", flush=True)
                 t0 = clock()
-                await self.portfolio.snapshot(prices)
+                await self.portfolio.snapshot(prices, mode=effective_mode)
                 if profile:
                     print(f"PROFILE snapshot {clock() - t0:.1f}", flush=True)
                 learning = await self.learner.run()
@@ -326,7 +348,7 @@ class ProfitRaApplication:
         self, prices: dict[str, float], tickers: dict[str, object]
     ) -> int:
         """ATR-based exits: target, stop, trailing stop and bearish confluence."""
-        state = await self.portfolio.state(prices)
+        state = await self.portfolio.state(prices, mode=await self.lifecycle.effective_mode())
         closed = 0
         for position in state.positions:
             ticker = tickers.get(position["symbol"])
@@ -376,13 +398,18 @@ class ProfitRaApplication:
             if not reason:
                 continue
             execution = await self.execution.close(
-                position["id"], ticker, reason=reason  # type: ignore[arg-type]
+                position["id"], ticker, reason=reason, prices=prices  # type: ignore[arg-type]
             )
-            if execution.fill is not None:
+            if execution.fill is not None and execution.fill.amount > 0:
                 closed += 1
                 logger.info("paper position closed", extra={
                     "symbol": position["symbol"], "reason": reason,
                     "move_atr": round(move_atr, 3),
+                })
+            else:
+                logger.warning("position exit not executed", extra={
+                    "symbol": position["symbol"], "reason": reason,
+                    "status": execution.status, "detail": execution.reason,
                 })
         return closed
 
@@ -392,7 +419,7 @@ class ProfitRaApplication:
         """Add up to N tranches when price moves against the entry by ATR offsets."""
         if not self.settings.grid_enabled:
             return 0
-        state = await self.portfolio.state(prices)
+        state = await self.portfolio.state(prices, mode=await self.lifecycle.effective_mode())
         offsets = [float(x) for x in self.settings.grid_offsets.split(",") if x.strip()]
         added = 0
         for position in state.positions:
@@ -435,7 +462,8 @@ class ProfitRaApplication:
                 },
             )
             execution = await self.execution.submit(
-                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0)
+                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0),
+                prices=prices,
             )
             added += int(execution.status in ("FILLED", "PARTIAL"))
         return added
@@ -447,7 +475,7 @@ class ProfitRaApplication:
         signals = await self.pairs.scan(
             lambda symbol, interval, limit: self.data.get_candles(symbol, interval, limit)
         )
-        state = await self.portfolio.state(prices)
+        state = await self.portfolio.state(prices, mode=await self.lifecycle.effective_mode())
         open_pairs = {
             (p.get("meta") or {}).get("pair_id"): p
             for p in state.positions if (p.get("meta") or {}).get("pair_id")
@@ -460,7 +488,7 @@ class ProfitRaApplication:
                 if existing:
                     ticker = await self.data.get_ticker(existing["symbol"])
                     execution = await self.execution.close(
-                        existing["id"], ticker, reason="pair spread converged"
+                        existing["id"], ticker, reason="pair spread converged", prices=prices
                     )
                     changed += int(execution.fill is not None)
                 continue
@@ -499,7 +527,8 @@ class ProfitRaApplication:
                 },
             )
             execution = await self.execution.submit(
-                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0)
+                intent, ticker, min_order_size=instrument.get("min_order_size", 0.0),
+                prices=prices,
             )
             changed += int(execution.status in ("FILLED", "PARTIAL"))
         return changed
@@ -583,7 +612,7 @@ class ProfitRaApplication:
             return
         instrument = await self._instrument(opportunity.symbol)
         if state is None:
-            state = await self.portfolio.state(prices)
+            state = await self.portfolio.state(prices, mode=await self.lifecycle.effective_mode())
         equity = state.total_equity
         risk_budget = self.risk.limits.adaptive_risk_amount(equity, regime) * 0.70
         max_position = self.risk.limits.adaptive_position(equity, regime)
@@ -623,6 +652,7 @@ class ProfitRaApplication:
             intent, opportunity.ticker,
             min_order_size=instrument.get("min_order_size", 0.0),
             fee_pct=instrument.get("fee_pct", 0.26),
+            prices=prices,
         )
         if execution.status == "BLOCKED":
             result["blocked"] += 1

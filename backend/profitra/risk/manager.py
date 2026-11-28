@@ -89,6 +89,9 @@ class RiskManager:
 
         # 1. System state and mode gates
         require("system_running", self.lifecycle.can_trade, "trading is halted by lifecycle state")
+        runtime_mode = str(await self.lifecycle.effective_mode()).upper()
+        require("runtime_mode_match", intent.mode == runtime_mode,
+                f"intent mode {intent.mode} does not match active mode {runtime_mode}")
         if intent.mode == "LIVE":
             try:
                 await self.lifecycle.assert_live_allowed()
@@ -106,10 +109,17 @@ class RiskManager:
         require("no_margin", not meta.get("margin", False), "margin is forbidden")
         require("no_futures", not meta.get("futures", False), "futures are forbidden")
         require("no_options", not meta.get("options", False), "options are forbidden")
-        existing = sum(1 for p in context.positions if p.get("symbol") == intent.symbol)
-        is_closing = bool(meta.get("closing")) and existing > 0 and intent.side == "SELL"
+        held = [
+            p for p in context.positions
+            if p.get("symbol") == intent.symbol and p.get("mode", intent.mode) == intent.mode
+        ]
+        held_amount = sum(float(p.get("amount", 0) or 0) for p in held)
+        is_closing = bool(meta.get("closing")) and bool(held) and intent.side == "SELL"
+        require("close_amount_within_position", not is_closing or intent.amount <= held_amount + 1e-9,
+                "close amount exceeds the open position")
         details["is_risk_reducing_close"] = is_closing
-        require("no_short_selling", intent.side == "BUY" or (existing > 0 and is_closing),
+        details["held_amount"] = round(held_amount, 8)
+        require("no_short_selling", intent.side == "BUY" or is_closing,
                 "spot short selling is not permitted")
 
         # 3. Data freshness
@@ -119,11 +129,14 @@ class RiskManager:
                 "quote is missing or stale")
 
         # 4. Balance and minimum size
-        require("sufficient_balance", notional + costs <= max(context.cash, 0),
+        # Closing a position returns cash and reduces exposure: it must not be
+        # blocked by the entry-side balance or economic-minimum checks.
+        require("sufficient_balance",
+                is_closing or notional + costs <= max(context.cash, 0),
                 "insufficient available balance")
         require("minimum_order_size", intent.amount >= context.min_order_size,
                 f"order below exchange minimum ({context.min_order_size})")
-        require("minimum_notional", notional >= 1.0,
+        require("minimum_notional", is_closing or notional >= 1.0,
                 "order notional is too small to be economically meaningful")
 
         # 5. Per-trade risk (stop-based when provided, conservative proxy otherwise)

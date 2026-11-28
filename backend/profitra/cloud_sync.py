@@ -76,7 +76,10 @@ class D1Client:
     async def query(self, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {"sql": sql}
         if params:
-            payload["params"] = [str(p) for p in params]
+            payload["params"] = [
+                json.dumps(p, ensure_ascii=False) if isinstance(p, (dict, list)) else p
+                for p in params
+            ]
         response = await self._client.post(
             self.url, json=payload,
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
@@ -95,9 +98,17 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
     )
     processed: list[dict[str, Any]] = []
     for row in rows:
+        claimed = await d1.query(
+            "UPDATE commands SET status = 'RUNNING' WHERE id = ? AND status = 'PENDING' "
+            "RETURNING id",
+            [row["id"]],
+        )
+        if not claimed:
+            continue  # another runner claimed it first
         command = str(row.get("command", ""))
         args = str(row.get("args", ""))
         result = "OK"
+        failed = False
         try:
             if command == "pause":
                 await app.lifecycle.pause(args or "telegram command")
@@ -139,9 +150,10 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
                 result = "UNKNOWN_COMMAND"
         except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
             result = f"ERROR: {exc.__class__.__name__}"
+            failed = True
         await d1.query(
-            "UPDATE commands SET status = 'DONE', result = ?, processed_at = ? WHERE id = ?",
-            [result, utcnow().isoformat(), row["id"]],
+            "UPDATE commands SET status = ?, result = ?, processed_at = ? WHERE id = ?",
+            ["FAILED" if failed else "DONE", result, utcnow().isoformat(), row["id"]],
         )
         processed.append({"command": command, "result": result})
     return processed
@@ -316,7 +328,8 @@ async def publish_trade_events(d1: D1Client) -> int:
             continue
         rows.append([
             f"order:{order.id}:{order.status}:{order.filled_amount}", utcnow().isoformat(),
-            "BUY", order.instrument, order.filled_amount, order.avg_fill_price, order.fees,
+            str(order.side).upper(), order.instrument, order.filled_amount,
+            order.avg_fill_price, order.fees,
             None, json.dumps({"status": order.status, "order_id": order.id}),
         ])
     for trade in trades:

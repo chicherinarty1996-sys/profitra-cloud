@@ -4,10 +4,50 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from profitra.backtesting.engine import BacktestConfig, Backtester
 from profitra.backtesting.metrics import compute_metrics, max_drawdown_pct
+from profitra.config import DEFAULT_FEE_PCT, DEFAULT_SLIPPAGE_PCT, DEFAULT_SPREAD_PCT
+from profitra.strategies.base import Strategy, signal_series
 from profitra.strategies.implementations import STRATEGY_CLASSES
 from tests.conftest import make_candles
+
+
+class _FixedSignalStrategy(Strategy):
+    """Deterministic BUY on bar 1, SELL on bar 3 — no indicator dependency."""
+
+    id = "fixed_signal_test"
+
+    def generate_signals(self, candles):
+        return signal_series(candles, {
+            1: ("BUY", 1.0, "deterministic-buy"),
+            3: ("SELL", 1.0, "deterministic-sell"),
+        })
+
+
+def test_backtest_default_costs_match_shared_paper_assumptions():
+    config = BacktestConfig()
+    assert config.fee_pct == DEFAULT_FEE_PCT
+    assert config.slippage_pct == DEFAULT_SLIPPAGE_PCT
+    assert config.spread_pct == DEFAULT_SPREAD_PCT
+    assert (config.fee_pct, config.slippage_pct, config.spread_pct) == (0.26, 0.05, 0.02)
+
+
+def test_backtest_fills_next_bar_open_not_signal_bar_open():
+    """A signal computed on bar i must never fill at bar i's price."""
+    candles = make_candles(10, drift=0.5)
+    result = Backtester(BacktestConfig(fee_pct=0, slippage_pct=0, spread_pct=0)).run(
+        _FixedSignalStrategy(), candles
+    )
+
+    assert len(result.trades) == 1
+    trade = result.trades[0]
+    assert trade["entry_price"] == pytest.approx(candles[2].open)
+    assert trade["exit_price"] == pytest.approx(candles[4].open)
+    assert trade["entry_reason"] == "deterministic-buy"
+    assert trade["exit_reason"] == "deterministic-sell"
+    assert trade["bars_held"] == 2
 
 
 def test_all_strategies_produce_causal_signals():

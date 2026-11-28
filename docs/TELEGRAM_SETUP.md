@@ -19,7 +19,14 @@ bot yourself:
 Cloud deployment (Russia, no VM): do **not** use polling. Set the webhook to the
 Cloudflare Worker as described in [`CLOUD_RU.md`](CLOUD_RU.md). All secrets then
 live in Cloudflare Secrets and GitHub Secrets, not in `.env` on your PC. The
-Worker verifies your user ID before answering any command.
+Worker verifies your user ID before answering any command. The analysis cycle
+runs on a Yandex timer every **10 minutes**; GitHub Actions is **manual only**,
+and Cloudflare Cron sends notifications every **5 minutes**.
+
+The bot reports PAPER-only, exploratory activity: there is **no proven edge**,
+all five strategy families are **RESEARCH/inactive** unless explicitly promoted,
+PAPER capital is **5.0** in code (deployed override **10**), and costs are
+modelled at **0.26% fee per side / 0.05% slippage / 0.02% spread**.
 
 Optional hardening:
 - Keep the allow-list to one owner ID; an empty list denies everyone.

@@ -162,7 +162,7 @@ class MarketScanner:
             await repo.upsert_instrument({
                 "exchange": ticker.source, "symbol": symbol,
                 "base": symbol.split("/")[0], "quote": symbol.split("/")[-1],
-                "fee_pct": 0.26,
+                "fee_pct": self.settings.fee_pct,
             })
             await repo.save_candles(symbol, 60, [c.as_dict() for c in candles])
             session.add(MarketSnapshot(

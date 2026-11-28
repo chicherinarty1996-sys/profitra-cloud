@@ -21,7 +21,11 @@ def main() -> None:
         f"https://api.cloudflare.com/client/v4/accounts/{account}"
         f"/d1/database/{database}/query"
     )
-    statements = [s.strip() for s in SCHEMA.read_text(encoding="utf-8").split(";") if s.strip()]
+    sql_text = "\n".join(
+        line for line in SCHEMA.read_text(encoding="utf-8").splitlines()
+        if not line.strip().startswith("--")
+    )
+    statements = [s.strip() for s in sql_text.split(";") if s.strip()]
     errors: list[str] = []
     with httpx.Client(timeout=30) as client:
         headers = {"Authorization": f"Bearer {token}"}

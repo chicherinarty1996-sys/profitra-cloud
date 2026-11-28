@@ -5,14 +5,14 @@ signed Bybit requests are relayed through a function running in a Russian
 region. Signing still happens in the bot process; this function never receives
 the Bybit API secret and forwards only to Bybit V5 hosts.
 
-## Scheduled analysis cycle (legacy, disabled)
+## Scheduled analysis cycle (removed)
 
-The `profitra-cycle` Yandex function and its `profitra-cycle-10m` timer are kept
-for history only. They run outdated code and their Neon credentials were
-rotated, so they can no longer reach the database or place orders. The
-authoritative PAPER cycle is the GitHub Actions workflow `PROFITRA cloud cycle`
-with `cron: '*/30 * * * *'`. Cloudflare Cron runs every **5 minutes** for
-notifications only (no orders).
+Both Yandex functions (`profitra-cycle`, `profitra-bybit-bridge`) and the
+`profitra-cycle-10m` trigger were deleted in November 2026 because they caused
+billing charges. The code here is kept only as a historical reference and must
+not be deployed. The authoritative PAPER cycle is the GitHub Actions workflow
+`PROFITRA cloud cycle` with `cron: '*/30 * * * *'`. Cloudflare Cron runs every
+**5 minutes** for notifications only (no orders).
 
 At 10-minute intervals the function runs at 128 MB in ~17–45 seconds. Yandex
 requires a billing account (manual top-up without a bank card is possible) and

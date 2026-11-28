@@ -32,19 +32,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt
 
-      - name: Check Bybit relay (read-only, no orders)
-        if: ${{ vars.PROFITRA_BYBIT_BRIDGE_URL != '' }}
-        continue-on-error: true
-        working-directory: backend
-        env:
-          PYTHONPATH: '.'
-          PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
-          PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}
-          PROFITRA_BYBIT_API_SECRET: ${{ secrets.PROFITRA_BYBIT_API_SECRET }}
-          PROFITRA_BYBIT_BRIDGE_URL: ${{ vars.PROFITRA_BYBIT_BRIDGE_URL }}
-          PROFITRA_BYBIT_BRIDGE_TOKEN: ${{ secrets.PROFITRA_BYBIT_BRIDGE_TOKEN }}
-        run: python scripts/check_bybit_bridge.py
-
       - name: Run analysis cycle and publish state
         working-directory: backend
         env:
@@ -53,18 +40,13 @@ jobs:
           PROFITRA_TRADING_MODE: PAPER
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}
-          # All market data comes from Bybit public REST; LIVE execution uses
-          # the same venue through the Russian relay.
+          # All market data comes from Bybit public REST. LIVE stays blocked.
           PROFITRA_EXCHANGE_PUBLIC: 'bybit'
           PROFITRA_EXCHANGE_PRIVATE: 'bybit'
           PROFITRA_PAIRS_LIST: 'BTC/USDT:ETH/USDT,ETH/USDT:SOL/USDT'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}
           PROFITRA_BYBIT_API_KEY: ${{ secrets.PROFITRA_BYBIT_API_KEY }}
           PROFITRA_BYBIT_API_SECRET: ${{ secrets.PROFITRA_BYBIT_API_SECRET }}
-          # Signed requests are relayed from a Russian-region function; the
-          # runner only signs them and never sends them to Bybit directly.
-          PROFITRA_BYBIT_BRIDGE_URL: ${{ vars.PROFITRA_BYBIT_BRIDGE_URL }}
-          PROFITRA_BYBIT_BRIDGE_TOKEN: ${{ secrets.PROFITRA_BYBIT_BRIDGE_TOKEN }}
           PROFITRA_RISK_MAX_POSITION_PCT: '40'
           PROFITRA_QUOTE_MAX_AGE_SECONDS: '180'
           PROFITRA_DATABASE_URL: ${{ secrets.PROFITRA_DATABASE_URL }}

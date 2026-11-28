@@ -24,7 +24,7 @@ VM-based:
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Scheduler | GitHub Actions timer, every 30 min | Authoritative PAPER cycles; the legacy Yandex function runs old code and is isolated by rotated DB credentials |
+| Scheduler | GitHub Actions timer, every 30 min | Free allowance covers PAPER cycles; no VM and no card |
 | Database | Neon Free Postgres (1 GB, auto-wake) | Supabase requires manual resume after 7 days; Neon wakes on connect |
 | Bot & read API | Cloudflare Worker + D1 | Free without card, works from RU, no inbound port/TLS needed |
 | Notifications | Cloudflare Cron, every 5 min | Sends trade/audit messages from D1; it does not place orders |
@@ -39,7 +39,7 @@ The aiogram bot remains available for local development; in the cloud the owner
 interacts through the Worker webhook.
 
 **Continuous 24/7 execution is not claimed.** Cycles are triggered by GitHub
-Actions every 30 minutes; the old Yandex timer is no longer used for trading.
+Actions every 30 minutes.
 Between scheduled runs no order can be placed, state stays in Neon, and queued
 commands apply at the next cycle. Cloudflare's 5-minute Cron only delivers
 notifications. LIVE trading stays blocked in this architecture.
@@ -126,9 +126,9 @@ idempotency and restart-safe cash.
 - There is **no proven edge**. PAPER entries are exploratory, and the five
   strategy families are RESEARCH/inactive unless explicitly promoted. Past
   PAPER or backtest results never guarantee future outcomes.
-- Yandex Cloud requires a billing account (manual top-up is possible without a
-  bank card). Invocations are billed by tariff — usually inexpensive, but not
-  guaranteed to be zero.
+- The deployment uses no paid cloud VM or VM-like runtime. GitHub Actions,
+  Cloudflare and Neon are used within their free allowances; exceeding an
+  allowance could still incur charges, so usage should be watched.
 - Small capital (100–500 RUB) will often make trading economically pointless.
   The engine will keep analysing and will block uneconomic orders — by design.
 - Paper Trading requires 30 calendar days before LIVE can even be considered;

@@ -164,8 +164,11 @@ def main() -> None:
         timeout=180,
     ).json()
     print("version submitted", version.get("id"), flush=True)
-    _wait(client, version)
-    print("version ready", flush=True)
+    created = _wait(client, version)
+    version_id = str((created.get("response") or {}).get("id", ""))
+    if not version_id:
+        raise SystemExit(f"Version was not created: {str(created)[:200]}")
+    print("version ready", version_id, flush=True)
 
     if command == "no-timer":
         print("function_id", function_id)

@@ -96,8 +96,11 @@ def _folder_id(client: httpx.Client) -> str:
 def _wait(client: httpx.Client, operation: dict) -> dict:
     operation_id = str(operation.get("id", ""))
     if not operation_id:
-        if operation.get("error"):
-            raise SystemExit(f"Yandex API error: {operation['error']}")
+        if operation.get("error") or operation.get("code"):
+            raise SystemExit(
+                f"Yandex API error: {operation.get('error') or operation.get('code')}: "
+                f"{str(operation.get('message'))[:200]}"
+            )
         return operation
     for _ in range(450):  # image builds with pandas/numpy can take several minutes
         current = client.get(

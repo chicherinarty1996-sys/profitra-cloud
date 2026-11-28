@@ -1,0 +1,24 @@
+name: Diagnose Bybit proxies
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probe Bybit via public relays
+        run: |
+          TARGET='https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT'
+          ENC=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1],safe=''))" "$TARGET")
+          for url in \
+            "https://api.bytick.com/v5/market/tickers?category=spot&symbol=BTCUSDT" \
+            "https://api-testnet.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT" \
+            "https://api.allorigins.win/raw?url=$ENC" \
+            "https://api.codetabs.com/v1/proxy?quest=$TARGET" \
+            "https://corsproxy.io/?url=$ENC" \
+            "https://r.jina.ai/$TARGET" \
+            "https://thingproxy.freeboard.io/fetch/$TARGET" \
+            "https://api.whateverorigin.org/get?url=$ENC"; do
+            code=$(curl -s -o /tmp/p.out -w '%{http_code}' --max-time 20 "$url")
+            echo "PROBE $url -> $code $(head -c 140 /tmp/p.out | tr '\n' ' ')"
+          done

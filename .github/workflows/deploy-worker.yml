@@ -1,0 +1,19 @@
+name: Deploy Telegram Worker
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Deploy Python Worker
+        working-directory: cloud/cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PROFITRA_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PROFITRA_CF_ACCOUNT_ID }}
+        run: npx --yes wrangler@latest deploy --config wrangler_bot.toml

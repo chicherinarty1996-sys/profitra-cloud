@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     bybit_api_secret: str = ""
     bybit_category: str = "spot"
     bybit_public_proxy: str = ""
+    # SOCKS proxy for public Bybit calls from US-based GitHub Actions runners.
+    bybit_public_socks_proxy: str = ""
     # Signed Bybit requests are relayed through a Russian-region function because
     # GitHub Actions runners are US-based and Bybit blocks US egress at the CDN.
     bybit_bridge_url: str = ""

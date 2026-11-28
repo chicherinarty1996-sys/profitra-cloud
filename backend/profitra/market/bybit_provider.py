@@ -32,7 +32,10 @@ class BybitPublicProvider:
         self._bucket = TokenBucket(max(self.settings.bybit_requests_per_minute, 20))
         self.base = self.settings.bybit_public_proxy or self.BASE
         self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0),
+            proxy=self.settings.bybit_public_socks_proxy or None,
+        )
 
     async def _get(self, path: str, params: dict[str, Any], *, ttl: float = 5.0) -> dict[str, Any]:
         key = (path, tuple(sorted(params.items())))

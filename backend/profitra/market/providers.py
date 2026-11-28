@@ -99,14 +99,9 @@ class MarketDataAggregator:
     ) -> None:
         self.settings = settings or get_settings()
         if primary is None:
-            if self.settings.exchange_public == "binance":
-                from profitra.market.binance_provider import BinancePublicProvider
+            from profitra.market.bybit_provider import BybitPublicProvider
 
-                primary = BinancePublicProvider(self.settings)
-            else:
-                from profitra.market.bybit_provider import BybitPublicProvider
-
-                primary = BybitPublicProvider(self.settings)
+            primary = BybitPublicProvider(self.settings)
         self.primary = primary
         self.fallback = fallback or primary
         self.active_source = self.primary.name

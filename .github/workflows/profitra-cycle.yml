@@ -32,6 +32,27 @@ jobs:
       - name: Install dependencies
         run: pip install -r backend/requirements.txt
 
+      - name: Start non-US Tor route for Bybit public API
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tor
+          sudo systemctl stop tor || true
+          sudo pkill -f '/usr/bin/tor' || true
+          sleep 2
+          printf 'SocksPort 9050\nExitNodes {de},{nl},{fr},{ch},{sg},{jp}\nStrictNodes 1\n' \
+            | sudo tee /etc/tor/profitra-torrc > /dev/null
+          sudo tor -f /etc/tor/profitra-torrc > /tmp/tor.log 2>&1 &
+          for i in $(seq 1 45); do
+            code=$(curl -s --socks5-hostname 127.0.0.1:9050 -o /tmp/bybit-check.json \
+              -w '%{http_code}' --max-time 15 \
+              'https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT' || true)
+            if [ "$code" = "200" ]; then echo "Bybit reachable via Tor"; exit 0; fi
+            sleep 2
+          done
+          echo "Bybit unavailable via Tor (last status: $code)"
+          tail -n 20 /tmp/tor.log
+          exit 1
+
       - name: Run analysis cycle and publish state
         working-directory: backend
         env:
@@ -40,9 +61,10 @@ jobs:
           PROFITRA_TRADING_MODE: PAPER
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}
-          # Bybit blocks US runners and Cloudflare egress; Binance's public
-          # market-data domain is reachable and needs no keys.
-          PROFITRA_EXCHANGE_PUBLIC: 'binance'
+          # Bybit blocks US runners; public calls go through a local Tor SOCKS
+          # route with non-US exit nodes. This is the only market-data venue.
+          PROFITRA_EXCHANGE_PUBLIC: 'bybit'
+          PROFITRA_BYBIT_PUBLIC_SOCKS_PROXY: 'socks5://127.0.0.1:9050'
           PROFITRA_EXCHANGE_PRIVATE: 'bybit'
           PROFITRA_PAIRS_LIST: 'BTC/USDT:ETH/USDT,ETH/USDT:SOL/USDT'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}

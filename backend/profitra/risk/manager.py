@@ -87,7 +87,9 @@ class RiskManager:
             "cost_pct": round(cost_pct * 100, 4),
         })
 
-        # 1. System state and mode gates
+        # 1. System state and mode gates (re-read the authoritative DB status:
+        # another process may have halted the system since this one started).
+        await self.lifecycle.sync_from_db()
         require("system_running", self.lifecycle.can_trade, "trading is halted by lifecycle state")
         runtime_mode = str(await self.lifecycle.effective_mode()).upper()
         require("runtime_mode_match", intent.mode == runtime_mode,

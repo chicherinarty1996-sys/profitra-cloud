@@ -213,6 +213,16 @@ class ProfitRaApplication:
                 "started_at": started.isoformat(), "opportunities": 0,
                 "proposals": 0, "submitted": 0, "blocked": 0, "closed": 0, "errors": [],
             }
+            await self.lifecycle.sync_from_db()
+            if not self.lifecycle.can_trade:
+                result["status"] = "halted"
+                result["halt_reason"] = (
+                    self.lifecycle.emergency_reason or self.lifecycle.pause_reason or ""
+                )
+                logger.warning("cycle skipped: lifecycle halted", extra={
+                    "status": self.lifecycle.status.value, "reason": result["halt_reason"],
+                })
+                return result
             try:
                 effective_mode = await self.lifecycle.effective_mode()
                 use_paper_params = (

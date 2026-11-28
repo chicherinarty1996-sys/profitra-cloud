@@ -331,8 +331,9 @@ class Default(WorkerEntrypoint):
         if not command:
             return
         await self.env.DB.prepare(
-            "INSERT INTO commands (command, args, status, created_at) VALUES (?, ?, 'PENDING', ?)"
-        ).bind(command, args or str(user_id), datetime.now(UTC).isoformat()).run()
+            "INSERT INTO commands (command, args, user_id, status, created_at) "
+            "VALUES (?, ?, ?, 'PENDING', ?)"
+        ).bind(command, args or "", str(user_id), datetime.now(UTC).isoformat()).run()
 
     async def _set_pending(self, user_id: object, action: str, payload: str) -> None:
         await self.env.DB.prepare(
@@ -405,15 +406,14 @@ class Default(WorkerEntrypoint):
             return Response("Bad request: owner confirmation required", status=400)
 
         args = _text(body.get("args") or reason)[:200]
-        if command in ("mode_paper", "mode_live", "learning_promote") and not args.strip().isdigit():
-            # The runner attributes these commands to an owner id in args. API
-            # calls are token-gated, so use the configured owner when omitted.
-            args = next(
-                (x.strip() for x in _text(getattr(self.env, "ALLOWED_USER_IDS", "")).split(",")
-                 if x.strip().isdigit()),
-                "",
-            )
-        await self._queue(command, "", args)
+        # Token-gated API calls are attributed to the first configured owner.
+        # The runner verifies this id against the same allow-list before acting.
+        owner_id = next(
+            (x.strip() for x in _text(getattr(self.env, "ALLOWED_USER_IDS", "")).split(",")
+             if x.strip().isdigit()),
+            "",
+        )
+        await self._queue(command, owner_id, args)
         return Response.json(
             {"queued": command, "status": "PENDING"},
             headers={"Access-Control-Allow-Origin": "*"},

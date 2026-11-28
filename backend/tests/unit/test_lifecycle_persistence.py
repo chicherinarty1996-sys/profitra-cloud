@@ -88,6 +88,40 @@ async def test_fresh_application_initialize_keeps_emergency_stop(isolated_databa
         await second.lifecycle.resume()
 
 
+async def test_long_lived_manager_sees_halt_from_another_process(bus, isolated_database):
+    first = LifecycleManager(isolated_database, bus)
+    await first.start()
+    assert first.can_trade
+
+    remote = LifecycleManager(isolated_database, bus)
+    await remote.start()
+    await remote.emergency_stop("halt written by another process")
+
+    # Without a restart the first manager still caches RUNNING...
+    assert first.status is SystemStatus.RUNNING
+    # ...but syncing from the authoritative DB row must expose the halt.
+    await first.sync_from_db()
+    assert first.status is SystemStatus.EMERGENCY_STOPPED
+    assert first.can_trade is False
+    assert first.emergency_reason == "halt written by another process"
+
+
+async def test_cycle_is_skipped_when_db_is_halted(isolated_database, bus):
+    from profitra.application import ProfitRaApplication
+
+    app = ProfitRaApplication(isolated_database, bus)
+    await app.initialize()
+
+    remote = LifecycleManager(isolated_database, bus)
+    await remote.start()
+    await remote.emergency_stop("remote halt")
+
+    result = await app.cycle()
+    assert result["status"] == "halted"
+    assert result["opportunities"] == 0
+    assert result["submitted"] == 0
+
+
 async def test_start_sets_paper_started_at_even_when_halted(bus, isolated_database):
     async with session_scope() as session:
         await StateRepository(session).update(

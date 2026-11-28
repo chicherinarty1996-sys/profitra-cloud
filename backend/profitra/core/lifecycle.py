@@ -99,6 +99,28 @@ class LifecycleManager:
                 await self._transition(SystemStatus.RUNNING, reason="system started")
             await self.bus.emit(EventType.SYSTEM_STARTED, status=self.status.value)
 
+    async def sync_from_db(self) -> SystemStatus:
+        """Refresh in-memory status from the authoritative database row.
+
+        Long-lived API/worker processes share the database with one-shot cloud
+        runners. A halt written by another process must be visible before the
+        next order, without waiting for a process restart.
+        """
+        async with session_scope() as session:
+            state = await StateRepository(session).get()
+        try:
+            persisted = SystemStatus(state.status)
+        except ValueError:
+            persisted = SystemStatus.INITIALIZING
+        if persisted != self.status:
+            logger.info("lifecycle status synced from database", extra={
+                "old": self.status.value, "new": persisted.value,
+            })
+            self.status = persisted
+            self.pause_reason = state.pause_reason
+            self.emergency_reason = state.emergency_reason
+        return self.status
+
     async def health_check(self) -> list[HealthReport]:
         reports: list[HealthReport] = []
         for component in self.components.values():

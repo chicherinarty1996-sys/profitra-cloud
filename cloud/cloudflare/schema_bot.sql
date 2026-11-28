@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS commands (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   command TEXT NOT NULL,
   args TEXT NOT NULL DEFAULT '',
+  user_id TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'PENDING',
   created_at TEXT NOT NULL,
   processed_at TEXT,

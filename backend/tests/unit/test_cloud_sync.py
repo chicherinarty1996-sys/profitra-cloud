@@ -41,10 +41,11 @@ async def test_d1_client_queries_and_returns_results():
     assert await client.query("SELECT ?", [42]) == [{"answer": "42"}]
 
 
-async def test_queued_commands_are_applied_and_marked_done():
+async def test_queued_commands_are_applied_and_marked_done(isolated_database):
     rows = [
-        {"id": 1, "command": "pause", "args": "maintenance", "status": "PENDING"},
-        {"id": 2, "command": "unknown", "args": "", "status": "PENDING"},
+        {"id": 1, "command": "pause", "args": "maintenance",
+         "user_id": "12345", "status": "PENDING"},
+        {"id": 2, "command": "unknown", "args": "", "user_id": "", "status": "PENDING"},
     ]
     updates: list[list[object]] = []
 
@@ -62,7 +63,9 @@ async def test_queued_commands_are_applied_and_marked_done():
         reset_emergency_stop=AsyncMock(), can_trade=True,
     )
     scanner = SimpleNamespace(scan=AsyncMock())
-    app = SimpleNamespace(lifecycle=lifecycle, scanner=scanner, cycle=AsyncMock())
+    app = SimpleNamespace(
+        lifecycle=lifecycle, scanner=scanner, cycle=AsyncMock(), settings=isolated_database
+    )
 
     result = await process_commands(app, FakeD1())  # type: ignore[arg-type]
     assert result == [
@@ -70,7 +73,29 @@ async def test_queued_commands_are_applied_and_marked_done():
         {"command": "unknown", "result": "UNKNOWN_COMMAND"},
     ]
     lifecycle.pause.assert_awaited_once_with("maintenance")
-    assert len(updates) == 2
+    assert len([u for u in updates if len(u) == 4]) == 2
+
+
+async def test_privileged_command_requires_allowlisted_owner(isolated_database):
+    rows = [
+        {"id": 3, "command": "stop", "args": "intrusion",
+         "user_id": "999", "status": "PENDING"},
+    ]
+
+    class FakeD1:
+        async def query(self, sql, params=None):
+            if sql.startswith("SELECT"):
+                return rows
+            if "RETURNING" in sql:
+                return [{"id": params[0]}]
+            return []
+
+    lifecycle = SimpleNamespace(emergency_stop=AsyncMock())
+    app = SimpleNamespace(lifecycle=lifecycle, settings=isolated_database)
+
+    result = await process_commands(app, FakeD1())  # type: ignore[arg-type]
+    assert result == [{"command": "stop", "result": "UNAUTHORIZED"}]
+    lifecycle.emergency_stop.assert_not_awaited()
 
 
 def test_bot_formatting_respects_owner_allow_list():

@@ -95,8 +95,8 @@ class FakeDB:
             return _Run(meta=SimpleNamespace(changes=1 if inserted else 0))
         if sql.startswith("INSERT INTO commands"):
             self.commands.append({
-                "command": params[0], "args": params[1],
-                "status": "PENDING", "created_at": params[2],
+                "command": params[0], "args": params[1], "user_id": params[2],
+                "status": "PENDING", "created_at": params[3],
             })
             return _Run(meta=SimpleNamespace(changes=1))
         return _Run()
@@ -244,7 +244,7 @@ async def test_post_mode_and_reset_stop_are_validated():
         headers=headers, body={"reason": "LIVE"},
     )
     assert json.loads((await worker._api(mode, "system/mode")).body)["queued"] == "mode_live"
-    assert db.commands[-1]["args"] == "123"  # attributed to the configured owner
+    assert db.commands[-1]["user_id"] == "123"  # attributed to the configured owner
 
     bad_reset = _Request(
         "https://example.test/api/system/reset-stop", method="POST",

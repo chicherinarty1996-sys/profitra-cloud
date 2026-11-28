@@ -37,6 +37,7 @@ from profitra.db.models import (
 from profitra.db.models import (
     Strategy as StrategyRow,
 )
+from profitra.db.repositories import EventRepository
 from profitra.portfolio.maintenance import prune_old_candles
 
 logger = get_logger(__name__)
@@ -92,11 +93,28 @@ class D1Client:
         return list(results[0].get("results") or []) if results else []
 
 
+async def ensure_command_schema(d1: D1Client) -> None:
+    """Add the owner-id column to databases created before this release."""
+    try:
+        await d1.query("ALTER TABLE commands ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+    except Exception as exc:  # noqa: BLE001 - duplicate column is the expected outcome
+        logger.debug("commands.user_id migration skipped", extra={"error": str(exc)[:120]})
+
+
+PRIVILEGED_COMMANDS = frozenset({
+    "pause", "resume", "stop", "reset_stop", "mode_paper", "mode_live",
+    "approve_live", "learning_promote", "sell",
+})
+
+
 async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[str, Any]]:
+    await ensure_command_schema(d1)
     rows = await d1.query(
-        "SELECT id, command, args, status FROM commands WHERE status = 'PENDING' ORDER BY id LIMIT 5"
+        "SELECT id, command, args, user_id, status FROM commands "
+        "WHERE status = 'PENDING' ORDER BY id LIMIT 5"
     )
     processed: list[dict[str, Any]] = []
+    allowed = {int(x) for x in app.settings.allowed_telegram_user_ids}
     for row in rows:
         claimed = await d1.query(
             "UPDATE commands SET status = 'RUNNING' WHERE id = ? AND status = 'PENDING' "
@@ -107,50 +125,57 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
             continue  # another runner claimed it first
         command = str(row.get("command", ""))
         args = str(row.get("args", ""))
+        raw_owner = str(row.get("user_id", "") or "")
+        if not raw_owner.isdigit() and args.strip().isdigit():
+            raw_owner = args.strip()  # legacy commands stored the id in args
+        owner_id = int(raw_owner) if raw_owner.isdigit() else 0
+        actor = f"telegram:{owner_id}"
         result = "OK"
         failed = False
-        try:
-            if command == "pause":
-                await app.lifecycle.pause(args or "telegram command")
-            elif command == "resume":
-                await app.lifecycle.resume()
-            elif command == "stop":
-                await app.lifecycle.emergency_stop(args or "telegram emergency stop")
-            elif command == "reset_stop":
-                await app.lifecycle.reset_emergency_stop(owner_confirmed=True)
-            elif command == "scan":
-                await app.scanner.scan(force=True)
-            elif command == "cycle":
-                await app.cycle()
-            elif command in ("mode_paper", "mode_live"):
-                try:
-                    owner_id = int(args) if args.strip().isdigit() else 0
-                except ValueError:
-                    owner_id = 0
-                await app.lifecycle.request_mode(
-                    "LIVE" if command == "mode_live" else "PAPER", user_id=owner_id
-                )
-            elif command == "sell":
-                position_id, raw_amount = (args.split(":", 1) + [""])[:2]
-                sold = await app.manual_sell(position_id, float(raw_amount))
-                result = f"OK {sold['symbol']} {sold['amount']}"
-            elif command == "approve_live":
-                try:
-                    owner_id = int(args) if args.strip().isdigit() else 0
-                except ValueError:
-                    owner_id = 0
-                await app.lifecycle.approve_live(user_id=owner_id)
-            elif command == "learning_promote":
-                try:
-                    owner_id = int(args) if args.strip().isdigit() else 0
-                except ValueError:
-                    owner_id = 0
-                await app.lifecycle.promote_learning(user_id=owner_id)
-            else:
-                result = "UNKNOWN_COMMAND"
-        except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
-            result = f"ERROR: {exc.__class__.__name__}"
+
+        if command in PRIVILEGED_COMMANDS and (not allowed or owner_id not in allowed):
+            result = "UNAUTHORIZED"
             failed = True
+        elif command == "reset_stop" and "owner confirmed" not in args.lower():
+            result = "ERROR: owner confirmation required"
+            failed = True
+        else:
+            try:
+                if command == "pause":
+                    await app.lifecycle.pause(args or "telegram command")
+                elif command == "resume":
+                    await app.lifecycle.resume()
+                elif command == "stop":
+                    await app.lifecycle.emergency_stop(args or "telegram emergency stop")
+                elif command == "reset_stop":
+                    await app.lifecycle.reset_emergency_stop(owner_confirmed=True)
+                elif command == "scan":
+                    await app.scanner.scan(force=True)
+                elif command == "cycle":
+                    await app.cycle()
+                elif command in ("mode_paper", "mode_live"):
+                    await app.lifecycle.request_mode(
+                        "LIVE" if command == "mode_live" else "PAPER", user_id=owner_id
+                    )
+                elif command == "sell":
+                    position_id, raw_amount = (args.split(":", 1) + [""])[:2]
+                    sold = await app.manual_sell(position_id, float(raw_amount))
+                    result = f"OK {sold['symbol']} {sold['amount']}"
+                elif command == "approve_live":
+                    await app.lifecycle.approve_live(user_id=owner_id)
+                elif command == "learning_promote":
+                    await app.lifecycle.promote_learning(user_id=owner_id)
+                else:
+                    result = "UNKNOWN_COMMAND"
+            except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
+                result = f"ERROR: {exc.__class__.__name__}"
+                failed = True
+
+        async with session_scope() as session:
+            await EventRepository(session).audit(
+                actor=actor, action=command.upper(), target="d1_command",
+                after={"result": result, "owner_id": owner_id},
+            )
         await d1.query(
             "UPDATE commands SET status = ?, result = ?, processed_at = ? WHERE id = ?",
             ["FAILED" if failed else "DONE", result, utcnow().isoformat(), row["id"]],

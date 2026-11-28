@@ -93,8 +93,10 @@ npm run build
 
 Статические файлы `frontend/dist` можно задеплоить на Cloudflare Pages
 (бесплатно, без карты) или открыть локально через `npm run dev`. Заголовок
-`X-PROFITRA-TOKEN` вводится в поле API token в шапке интерфейса — используйте
-то же значение, что `READ_TOKEN` в Worker.
+`X-PROFITRA-TOKEN` вводится в поле Read token в шапке интерфейса — используйте
+то же значение, что `READ_TOKEN` в Worker. Для кнопок управления (pause/resume/
+stop/mode) интерфейс отдельно запрашивает **Control token** (`X-PROFITRA-CONTROL-TOKEN`),
+соответствующий секрету `CONTROL_TOKEN` Worker. Read-токен для записи больше не подходит.
 
 ## Лимиты и честность
 

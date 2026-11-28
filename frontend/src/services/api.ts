@@ -1,9 +1,15 @@
 const BASE = import.meta.env.VITE_API_BASE_URL || '/api'
 const TOKEN_KEY = 'profitra_api_token'
+const CONTROL_KEY = 'profitra_control_token'
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY) || ''
 export const setToken = (token: string) => localStorage.setItem(TOKEN_KEY, token.trim())
-export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
+export const getControlToken = () => localStorage.getItem(CONTROL_KEY) || ''
+export const setControlToken = (token: string) => localStorage.setItem(CONTROL_KEY, token.trim())
+export const clearToken = () => {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(CONTROL_KEY)
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -13,6 +19,8 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken()
+  const isWrite = (options.method || 'GET').toUpperCase() === 'POST'
+  const control = isWrite ? getControlToken() : ''
   const response = await fetch(`${BASE}${path}`, {
     ...options,
     headers: {
@@ -21,6 +29,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
         Authorization: `Bearer ${token}`,
         'X-PROFITRA-TOKEN': token,
       } : {}),
+      ...(control ? { 'X-PROFITRA-CONTROL-TOKEN': control } : {}),
       ...(options.headers || {}),
     },
   })

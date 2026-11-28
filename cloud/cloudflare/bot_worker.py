@@ -121,19 +121,6 @@ class Default(WorkerEntrypoint):
         if path.startswith("/telegram/"):
             return await self._telegram(request, path.rsplit("/", 1)[-1])
 
-        if path.startswith("/proxy/bybit/"):
-            target = path[len("/proxy/bybit/"):]
-            if target not in ("tickers", "kline", "instruments-info"):
-                return Response("Forbidden", status=403)
-            query = urlparse(str(request.url)).query
-            response = await fetch(
-                f"https://api.bybit.com/v5/market/{target}" + (f"?{query}" if query else "")
-            )
-            return Response(await response.text(), headers={
-                "content-type": "application/json",
-                "Access-Control-Allow-Origin": "*",
-            })
-
         if path == "/cron":
             expected = _text(getattr(self.env, "READ_TOKEN", ""))
             supplied = _text(request.headers.get("x-profitra-token"))
@@ -396,6 +383,10 @@ class Default(WorkerEntrypoint):
 
         headers = {"Access-Control-Allow-Origin": "*"}
         if request.method == "POST":
+            control = _text(getattr(self.env, "CONTROL_TOKEN", ""))
+            supplied_control = _text(request.headers.get("x-profitra-control-token"))
+            if not control or not compare_digest(supplied_control.encode(), control.encode()):
+                return Response("Unauthorized: control token required", status=401, headers=headers)
             return await self._post_command(request, key)
 
         payload = await self._state()

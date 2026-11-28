@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { getToken, setToken } from '../services/api'
+import { getControlToken, getToken, setControlToken, setToken } from '../services/api'
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: '◈' },
@@ -18,14 +18,18 @@ export function Layout({ page, onNavigate, children, status }: {
   status?: string
 }) {
   const [tokenInput, setTokenInput] = useState('')
+  const [controlInput, setControlInput] = useState('')
   const [hasToken, setHasToken] = useState(Boolean(getToken()))
+  const [hasControl, setHasControl] = useState(Boolean(getControlToken()))
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const save = () => {
-    if (!tokenInput.trim()) return
-    setToken(tokenInput)
-    setHasToken(true)
+    if (tokenInput.trim()) setToken(tokenInput)
+    if (controlInput.trim()) setControlToken(controlInput)
+    setHasToken(Boolean(getToken()))
+    setHasControl(Boolean(getControlToken()))
     setTokenInput('')
+    setControlInput('')
     window.location.reload()
   }
 
@@ -70,16 +74,28 @@ export function Layout({ page, onNavigate, children, status }: {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {!hasToken && (
+            {(!hasToken || !hasControl) && (
               <div className="hidden items-center gap-2 sm:flex">
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && save()}
-                  placeholder="API token"
-                  className="w-44 rounded-lg border border-line bg-panel px-3 py-2 text-xs outline-none focus:border-accent"
-                />
+                {!hasToken && (
+                  <input
+                    type="password"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && save()}
+                    placeholder="Read token"
+                    className="w-36 rounded-lg border border-line bg-panel px-3 py-2 text-xs outline-none focus:border-accent"
+                  />
+                )}
+                {!hasControl && (
+                  <input
+                    type="password"
+                    value={controlInput}
+                    onChange={(e) => setControlInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && save()}
+                    placeholder="Control token"
+                    className="w-36 rounded-lg border border-line bg-panel px-3 py-2 text-xs outline-none focus:border-accent"
+                  />
+                )}
                 <button className="btn" onClick={save}>Save</button>
               </div>
             )}

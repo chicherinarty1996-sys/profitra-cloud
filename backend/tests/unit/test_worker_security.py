@@ -118,6 +118,7 @@ def _env(db, **overrides):
         "DB": db,
         "WEBHOOK_SECRET": "hook-secret",
         "READ_TOKEN": "read-token",
+        "CONTROL_TOKEN": "control-token",
         "TELEGRAM_BOT_TOKEN": "bot-token",
         "ALLOWED_USER_IDS": "123",
     }
@@ -215,7 +216,10 @@ async def test_post_command_queues_row():
     request = _Request(
         "https://example.test/api/system/pause",
         method="POST",
-        headers={"x-profitra-token": "read-token"},
+        headers={
+            "x-profitra-token": "read-token",
+            "x-profitra-control-token": "control-token",
+        },
         body={"reason": "maintenance"},
     )
     response = await worker._api(request, "system/pause")
@@ -229,10 +233,26 @@ async def test_post_command_queues_row():
     assert row["created_at"]
 
 
+async def test_post_commands_require_control_token():
+    db = FakeDB(_healthy_state())
+    worker = bot_worker.Default(_env(db))
+    request = _Request(
+        "https://example.test/api/system/pause",
+        method="POST",
+        headers={"x-profitra-token": "read-token"},
+        body={"reason": "maintenance"},
+    )
+    assert (await worker._api(request, "system/pause")).status == 401
+    assert db.commands == []
+
+
 async def test_post_mode_and_reset_stop_are_validated():
     db = FakeDB(_healthy_state())
     worker = bot_worker.Default(_env(db))
-    headers = {"x-profitra-token": "read-token"}
+    headers = {
+        "x-profitra-token": "read-token",
+        "x-profitra-control-token": "control-token",
+    }
 
     bad_mode = _Request(
         "https://example.test/api/system/mode", method="POST",

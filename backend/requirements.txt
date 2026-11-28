@@ -8,6 +8,7 @@ aiosqlite>=0.20,<1.0
 asyncpg>=0.29,<1.0 ; sys_platform != "win32"
 greenlet>=3.0
 httpx>=0.27,<1.0
+socksio>=1.0,<2.0  # SOCKS proxy support for Bybit public data in GitHub Actions
 aiogram>=3.13,<4.0
 APScheduler>=3.10,<4.0
 pandas>=2.2,<3.0

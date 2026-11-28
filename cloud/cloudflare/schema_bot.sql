@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS trade_events (
 
 CREATE INDEX IF NOT EXISTS idx_trade_events_notify ON trade_events(notified, id);
 
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  message TEXT NOT NULL,
+  notified INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS pending_actions (
   user_id TEXT PRIMARY KEY,
   action TEXT NOT NULL,

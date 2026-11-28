@@ -81,7 +81,7 @@ def _changes(result: object) -> int | None:
     return None
 
 
-async def _post(token: str, method: str, body: dict) -> None:
+async def _post(token: str, method: str, body: dict) -> bool:
     response = await fetch(
         f"https://api.telegram.org/bot{token}/{method}",
         method="POST",
@@ -91,18 +91,20 @@ async def _post(token: str, method: str, body: dict) -> None:
     text = await response.text()
     if '"ok":true' not in text:
         print(f"telegram {method} failed: {response.status} {text[:200]}")
+        return False
+    return True
 
 
 async def _send(
     token: str, chat_id: object, text: str, keyboard: dict | None = None,
     *, bottom: bool = False,
-) -> None:
+) -> bool:
     body: dict = {"chat_id": chat_id, "text": text[:3500], "parse_mode": "HTML"}
     if keyboard:
         body["reply_markup"] = keyboard
     elif bottom:
         body["reply_markup"] = bottom_keyboard()
-    await _post(token, "sendMessage", body)
+    return await _post(token, "sendMessage", body)
 
 
 class Default(WorkerEntrypoint):
@@ -152,22 +154,40 @@ class Default(WorkerEntrypoint):
             "SELECT id, kind, symbol, amount, price, fee, pnl, payload "
             "FROM trade_events WHERE notified = 0 ORDER BY id LIMIT 10"
         ).run()
+        alerts = await self.env.DB.prepare(
+            "SELECT id, message FROM alerts WHERE notified = 0 ORDER BY id LIMIT 10"
+        ).run()
         sent = 0
         token = getattr(self.env, "TELEGRAM_BOT_TOKEN", "")
+        chat_ids = [x for x in getattr(self.env, "ALLOWED_USER_IDS", "").split(",") if x.strip()]
+
         for row in rows.results or []:
             try:
                 item = {key: getattr(row, key) for key in (
                     "id", "kind", "symbol", "amount", "price", "fee", "pnl", "payload"
                 )}
-                chat_ids = [x for x in getattr(self.env, "ALLOWED_USER_IDS", "").split(",") if x.strip()]
+                ok = True
                 for chat_id in chat_ids:
-                    await _send(token, int(chat_id), format_trade_event(item), bottom=True)
-                await self.env.DB.prepare(
-                    "UPDATE trade_events SET notified = 1 WHERE id = ?"
-                ).bind(_field(row, "id")).run()
-                sent += 1
+                    ok = await _send(token, int(chat_id), format_trade_event(item), bottom=True) and ok
+                if ok:
+                    await self.env.DB.prepare(
+                        "UPDATE trade_events SET notified = 1 WHERE id = ?"
+                    ).bind(_field(row, "id")).run()
+                    sent += 1
             except Exception as exc:  # noqa: BLE001 - keep cron alive on one bad row
                 print(f"trade notification failed: {type(exc).__name__}")
+        for row in alerts.results or []:
+            try:
+                ok = True
+                for chat_id in chat_ids:
+                    ok = await _send(token, int(chat_id), _text(_field(row, "message")), bottom=True) and ok
+                if ok:
+                    await self.env.DB.prepare(
+                        "UPDATE alerts SET notified = 1 WHERE id = ?"
+                    ).bind(_field(row, "id")).run()
+                    sent += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"alert notification failed: {type(exc).__name__}")
         return {"sent": sent}
 
     async def _telegram(self, request, secret: str):

@@ -24,11 +24,11 @@ VM-based:
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Scheduler | Yandex Cloud Functions timer, every 10 min | Works from RU; billing account required (manual top-up, no card needed); GitHub Actions is **manual only** |
+| Scheduler | GitHub Actions timer, every 30 min | Authoritative PAPER cycles; the legacy Yandex function runs old code and is isolated by rotated DB credentials |
 | Database | Neon Free Postgres (1 GB, auto-wake) | Supabase requires manual resume after 7 days; Neon wakes on connect |
 | Bot & read API | Cloudflare Worker + D1 | Free without card, works from RU, no inbound port/TLS needed |
 | Notifications | Cloudflare Cron, every 5 min | Sends trade/audit messages from D1; it does not place orders |
-| Compute limits | 10 ms CPU on Workers | Heavy engine runs in Yandex Functions; Worker only formats/reads state |
+| Compute limits | 10 ms CPU on Workers | Heavy engine runs in GitHub Actions; Worker only formats/reads state |
 | Market data | Bybit public REST V5 (keyless) | Single venue for PAPER prices and LIVE execution; no paid API |
 | News | CoinDesk + Cointelegraph RSS (keyless) | Verified reachable; defusedxml; injection filtered |
 | Frontend | React + TS + Vite + Tailwind + Recharts | Static build served from Cloudflare Pages or locally |
@@ -38,8 +38,8 @@ Worker details: [`cloud/cloudflare/README.md`](cloud/cloudflare/README.md).
 The aiogram bot remains available for local development; in the cloud the owner
 interacts through the Worker webhook.
 
-**Continuous 24/7 execution is not claimed.** Cycles are triggered by the Yandex
-timer every 10 minutes; GitHub Actions is used only for manual deploys/runs.
+**Continuous 24/7 execution is not claimed.** Cycles are triggered by GitHub
+Actions every 30 minutes; the old Yandex timer is no longer used for trading.
 Between scheduled runs no order can be placed, state stays in Neon, and queued
 commands apply at the next cycle. Cloudflare's 5-minute Cron only delivers
 notifications. LIVE trading stays blocked in this architecture.

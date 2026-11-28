@@ -21,6 +21,11 @@ async def _app(isolated_database):
     await app.initialize()
     await app.data.close()
     app.data = fake_aggregator()
+    from profitra.execution.paper import PaperConfig, PaperTradingSimulator
+
+    app.execution.paper = PaperTradingSimulator(
+        PaperConfig(partial_fill_probability=0.0, cancel_probability=0.0), app.settings
+    )
     async with session_scope() as session:
         session.add(Position(
             id="p1", instrument="BTC/USDT", mode="PAPER", side="BUY",

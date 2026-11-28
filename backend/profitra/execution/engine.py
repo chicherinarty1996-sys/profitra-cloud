@@ -156,8 +156,9 @@ class ExecutionEngine:
                 return
             available = float(row.amount)
         amount = min(fill.amount, available)
+        ratio = amount / fill.amount if fill.amount > 0 else 1.0
         await self.portfolio.sell_partial(
-            position_id, amount=amount, exit_price=fill.price, fee=fill.fee,
+            position_id, amount=amount, exit_price=fill.price, fee=fill.fee * ratio,
             reason=intent.rationale or "strategy exit",
         )
         if amount < fill.amount:
@@ -224,6 +225,15 @@ class ExecutionEngine:
                     row.last_error = "LIVE exchange adapter is not configured"
             return ExecutionResult(intent=intent, status="REJECTED",
                                    reason="LIVE exchange adapter is not configured")
+
+        if not getattr(self.exchange, "enabled", True):
+            async with session_scope() as session:
+                row = await session.get(LiveOrder, intent.id)
+                if row:
+                    row.status = "REJECTED"
+                    row.last_error = "LIVE adapter disabled (missing credentials)"
+            return ExecutionResult(intent=intent, status="REJECTED",
+                                   reason="LIVE adapter disabled (missing credentials)")
 
         try:
             record = await self.exchange.place_order(

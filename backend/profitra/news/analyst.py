@@ -85,6 +85,6 @@ class NewsAnalyst:
 
         self._last_items = stored[:30]
         for item in self._last_items[:5]:
-            if item["relevance"] > 0.5:
+            if item["relevance"] > 0.5 and not item.get("injection_detected"):
                 await self.bus.emit(EventType.NEWS_ITEM, **item)
         return self._last_items

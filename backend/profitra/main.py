@@ -22,7 +22,7 @@ async def run(mode: str = "all") -> None:
     application = ProfitRaApplication(settings)
     bot: ProfitraBot | None = None
 
-    if mode in ("worker", "all"):
+    if mode in ("worker", "telegram", "api", "all"):
         await application.initialize()
     if mode in ("telegram", "all"):
         bot = ProfitraBot(application)

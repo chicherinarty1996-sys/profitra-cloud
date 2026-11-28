@@ -157,7 +157,7 @@ class ProfitRaApplication:
 
     async def manual_sell(self, position_id: str, amount: float) -> dict[str, Any]:
         """Owner-initiated PAPER sell; blocks new entries for a short cooldown."""
-        if self.settings.trading_mode.value != "PAPER":
+        if await self.lifecycle.effective_mode() != "PAPER":
             raise ProfitRaError("manual sell is only available in PAPER mode")
         if amount <= 0:
             raise ProfitRaError("sell amount must be positive")

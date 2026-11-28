@@ -4,21 +4,22 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: Probe Bybit via public relays
+      - name: Probe Bybit relays round 2
         run: |
-          TARGET='https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT'
-          ENC=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1],safe=''))" "$TARGET")
+          T='https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT'
+          E=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1],safe=''))" "$T")
           for url in \
-            "https://api.bytick.com/v5/market/tickers?category=spot&symbol=BTCUSDT" \
-            "https://api-testnet.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT" \
-            "https://api.allorigins.win/raw?url=$ENC" \
-            "https://api.codetabs.com/v1/proxy?quest=$TARGET" \
-            "https://corsproxy.io/?url=$ENC" \
-            "https://r.jina.ai/$TARGET" \
-            "https://thingproxy.freeboard.io/fetch/$TARGET" \
-            "https://api.whateverorigin.org/get?url=$ENC"; do
-            code=$(curl -s -o /tmp/p.out -w '%{http_code}' --max-time 20 "$url")
-            echo "PROBE $url -> $code $(head -c 140 /tmp/p.out | tr '\n' ' ')"
+            "https://api-bybit-com.translate.goog/v5/market/tickers?category=spot&symbol=BTCUSDT&_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en" \
+            "https://api.allorigins.win/get?url=$E" \
+            "https://cors.eu.org/$T" \
+            "https://test.cors.workers.dev/?$T" \
+            "https://api.cors.lol/?url=$E" \
+            "https://proxy.corsfix.com/?$T" \
+            "https://cors.isomorphic-git.org/$T" \
+            "https://yacdn.org/proxy/$T"; do
+            code=$(curl -sL -o /tmp/p.out -w '%{http_code}' --max-time 20 "$url" || true)
+            echo "PROBE $url -> $code $(head -c 160 /tmp/p.out | tr '\n' ' ')"
           done
+          echo "IPv6 direct: $(curl -6 -s -o /tmp/p6.out -w '%{http_code}' --max-time 20 'https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT' || true)"

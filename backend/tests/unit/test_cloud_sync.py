@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import httpx
 
 from profitra.cloud_sync import D1Client, process_commands, publish_trade_events
+from profitra.core.errors import LiveTradingNotAllowedError
 from profitra.db.base import session_scope
 from profitra.db.models import PaperOrder
 
@@ -96,6 +97,29 @@ async def test_privileged_command_requires_allowlisted_owner(isolated_database):
     result = await process_commands(app, FakeD1())  # type: ignore[arg-type]
     assert result == [{"command": "stop", "result": "UNAUTHORIZED"}]
     lifecycle.emergency_stop.assert_not_awaited()
+
+
+async def test_blocked_mode_switch_reports_real_reason(isolated_database):
+    rows = [
+        {"id": 4, "command": "mode_live", "args": "",
+         "user_id": "12345", "status": "PENDING"},
+    ]
+
+    class FakeD1:
+        async def query(self, sql, params=None):
+            if sql.startswith("SELECT"):
+                return rows
+            if "RETURNING" in sql:
+                return [{"id": params[0]}]
+            return []
+
+    lifecycle = SimpleNamespace(
+        request_mode=AsyncMock(side_effect=LiveTradingNotAllowedError("gates closed"))
+    )
+    app = SimpleNamespace(lifecycle=lifecycle, settings=isolated_database)
+
+    result = await process_commands(app, FakeD1())  # type: ignore[arg-type]
+    assert result == [{"command": "mode_live", "result": "BLOCKED: gates closed"}]
 
 
 def test_bot_formatting_respects_owner_allow_list():

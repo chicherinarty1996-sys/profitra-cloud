@@ -20,6 +20,7 @@ from sqlalchemy import select
 from profitra.application import ProfitRaApplication
 from profitra.backtesting.metrics import compute_metrics
 from profitra.config import get_settings
+from profitra.core.errors import ProfitRaError
 from profitra.core.logging import get_logger
 from profitra.core.utils import utcnow
 from profitra.db.base import create_tables, init_engine, session_scope
@@ -167,6 +168,13 @@ async def process_commands(app: ProfitRaApplication, d1: D1Client) -> list[dict[
                     await app.lifecycle.promote_learning(user_id=owner_id)
                 else:
                     result = "UNKNOWN_COMMAND"
+            except ProfitRaError as exc:
+                public = exc.public()
+                result = f"BLOCKED: {public['message']}"
+                logger.warning("command blocked", extra={
+                    "command": command, "code": public["code"], "details": public["details"],
+                })
+                failed = True
             except Exception as exc:  # noqa: BLE001 - one bad command must not stop the cycle
                 result = f"ERROR: {exc.__class__.__name__}"
                 failed = True

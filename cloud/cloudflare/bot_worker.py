@@ -236,7 +236,16 @@ class Default(WorkerEntrypoint):
                     "eligibility", {}
                 ).get("eligible"):
                     queued = None
-                    reply = "⛔ Переход в LIVE заблокирован: не все ворота безопасности открыты.\n\n" + reply
+                    eligibility = (state.get("system/mode") or {}).get("eligibility") or {}
+                    failed_gates = [
+                        k for k, v in eligibility.items()
+                        if k != "eligible" and not v
+                    ]
+                    reply = (
+                        "⛔ Переход в LIVE заблокирован. Закрытые ворота: "
+                        + (", ".join(failed_gates) or "неизвестно")
+                        + ".\n\n" + reply
+                    )
                 else:
                     queued = "mode_paper" if data == "mode:paper" else "mode_live"
                     reply = (

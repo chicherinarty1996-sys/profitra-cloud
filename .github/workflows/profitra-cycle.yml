@@ -40,10 +40,9 @@ jobs:
           PROFITRA_TRADING_MODE: PAPER
           PROFITRA_LIVE_TRADING_ENABLED: 'false'
           PROFITRA_LIVE_USE_PAPER_PARAMS: ${{ vars.PROFITRA_LIVE_USE_PAPER_PARAMS || 'false' }}
-          # Public Bybit data goes through the free Cloudflare Worker proxy:
-          # GitHub Actions runners are US-based and Bybit blocks that traffic.
-          PROFITRA_BYBIT_PUBLIC_PROXY: 'https://profitra-bot.chicherinarty1996.workers.dev/proxy/bybit'
-          PROFITRA_EXCHANGE_PUBLIC: 'bybit'
+          # Bybit blocks US runners and Cloudflare egress; Binance's public
+          # market-data domain is reachable and needs no keys.
+          PROFITRA_EXCHANGE_PUBLIC: 'binance'
           PROFITRA_EXCHANGE_PRIVATE: 'bybit'
           PROFITRA_PAIRS_LIST: 'BTC/USDT:ETH/USDT,ETH/USDT:SOL/USDT'
           PROFITRA_BYBIT_TESTNET: ${{ vars.PROFITRA_BYBIT_TESTNET || 'false' }}

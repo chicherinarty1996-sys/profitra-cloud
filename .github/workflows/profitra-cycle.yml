@@ -71,6 +71,26 @@ jobs:
           PROFITRA_CF_API_TOKEN: ${{ secrets.PROFITRA_CF_API_TOKEN }}
         run: python scripts/ensure_d1_schema.py
 
+      - uses: actions/setup-node@v4
+        if: hashFiles('.github/deploy-worker.flag') != ''
+        with:
+          node-version: '22'
+
+      - name: Deploy Worker and UI (one-shot)
+        if: hashFiles('.github/deploy-worker.flag') != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PROFITRA_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.PROFITRA_CF_ACCOUNT_ID }}
+          CONTROL_TOKEN: ${{ secrets.PROFITRA_CF_CONTROL_TOKEN }}
+        run: |
+          echo "$CONTROL_TOKEN" | npx --yes wrangler@latest secret put CONTROL_TOKEN --config cloud/cloudflare/wrangler_bot.toml
+          npx --yes wrangler@latest deploy --config cloud/cloudflare/wrangler_bot.toml
+          cd frontend
+          VITE_API_BASE_URL=https://profitra-bot.chicherinarty1996.workers.dev/api npm ci
+          VITE_API_BASE_URL=https://profitra-bot.chicherinarty1996.workers.dev/api npm run build
+          cd ../cloud/cloudflare
+          npx --yes wrangler@latest deploy --config wrangler_ui.toml
+
       - name: Run analysis cycle and publish state
         working-directory: backend
         env:

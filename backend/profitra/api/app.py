@@ -334,6 +334,23 @@ def create_app(app: ProfitRaApplication | None = None, settings: Settings | None
         await application.auditor.save_backtest(result)
         return result.as_dict()
 
+    @router.post("/strategies/validate", dependencies=protected)
+    async def validate_strategy(body: BacktestRequest) -> dict[str, Any]:
+        """Train/validation/walk-forward check for a research strategy only.
+
+        This does NOT validate the deployed PAPER policy (exploratory entries,
+        ATR exits, grid/pairs and risk gates are not replayed here).
+        """
+        strategy_obj = application.registry.get(body.strategy_id)
+        if strategy_obj is None:
+            raise HTTPException(404, "unknown strategy")
+        candles = await application.data.get_candles(body.symbol, body.interval_minutes, body.limit)
+        return {
+            "scope": "research_strategy_signals_only",
+            "note": "Does not validate deployed PAPER entries, exits or risk gates.",
+            **application.backtester.validate(strategy_obj, candles),
+        }
+
     @router.get("/strategies/results", dependencies=protected)
     async def strategy_results() -> list[dict[str, Any]]:
         from profitra.db.models import BacktestResult as Row

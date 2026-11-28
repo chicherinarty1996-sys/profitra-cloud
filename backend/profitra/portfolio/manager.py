@@ -12,7 +12,7 @@ from sqlalchemy import select
 from profitra.config import Settings, get_settings
 from profitra.core.events import EventBus, EventType
 from profitra.core.logging import get_logger
-from profitra.core.utils import utcnow
+from profitra.core.utils import ensure_aware, utcnow
 from profitra.db.base import session_scope
 from profitra.db.models import MarketSnapshot, PortfolioSnapshot, Position, Trade
 from profitra.db.repositories import EventRepository, PortfolioRepository, SettingsRepository
@@ -118,6 +118,7 @@ class PortfolioManager:
         *,
         ticker: Ticker | None = None,
         min_order_size: float = 0.0,
+        min_order_amount: float = 0.0,
         fee_pct: float = 0.26,
         duplicate: bool = False,
         prices: dict[str, float] | None = None,
@@ -133,7 +134,7 @@ class PortfolioManager:
             equity=state.total_equity, cash=state.cash, peak_equity=state.peak_equity,
             daily_realized_pnl=sum(t.pnl for t in trades),
             positions=state.positions, ticker=ticker, min_order_size=min_order_size,
-            fee_pct=fee_pct, duplicate=duplicate,
+            min_order_amount=min_order_amount, fee_pct=fee_pct, duplicate=duplicate,
         )
 
     async def open_position(self, intent: OrderIntent, fill: Fill) -> Position:
@@ -275,7 +276,14 @@ class PortfolioManager:
             from profitra.db.models import MarketInstrument
             symbols = (await session.scalars(select(MarketInstrument))).all()
             id_to_symbol = {i.id: i.symbol for i in symbols}
-        return {id_to_symbol.get(r.instrument_id, ""): r.last for r in rows if r.instrument_id in id_to_symbol}
+        cutoff = datetime.now(UTC) - timedelta(minutes=30)
+        return {
+            id_to_symbol.get(r.instrument_id, ""): r.last
+            for r in rows
+            if r.instrument_id in id_to_symbol
+            and getattr(r, "ts", None) is not None
+            and ensure_aware(r.ts) >= cutoff
+        }
 
     async def history(self, *, limit: int = 200) -> list[dict[str, Any]]:
         async with session_scope() as session:

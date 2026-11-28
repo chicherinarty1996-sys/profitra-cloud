@@ -50,6 +50,7 @@ class ExecutionEngine:
         *,
         min_order_size: float = 0.0,
         fee_pct: float = 0.26,
+        min_order_amount: float = 0.0,
         prices: dict[str, float] | None = None,
     ) -> ExecutionResult:
         duplicate = await self._is_duplicate(intent)
@@ -58,6 +59,7 @@ class ExecutionEngine:
 
         context = await self.portfolio.risk_context(
             ticker=ticker, min_order_size=min_order_size, fee_pct=fee_pct,
+            min_order_amount=min_order_amount,
             duplicate=False, prices=prices, mode=intent.mode,
         )
         decision = await self.risk.evaluate(intent, context)

@@ -160,7 +160,12 @@ async def test_engine_partial_close_reduces_position_and_realizes_pnl(bus, isola
 
 
 async def test_cash_debit_and_position_insert_are_atomic(bus, isolated_database, monkeypatch):
-    lifecycle, portfolio, engine = build_engine(bus, isolated_database)
+    from profitra.execution.paper import PaperConfig
+
+    lifecycle, portfolio, engine = build_engine(
+        bus, isolated_database,
+        paper_config=PaperConfig(partial_fill_probability=0.0, cancel_probability=0.0),
+    )
     await lifecycle.start()
     cash_before = await portfolio.cash()
 

@@ -30,6 +30,7 @@ class RiskContext:
     positions: list[dict[str, Any]] = field(default_factory=list)
     ticker: Ticker | None = None
     min_order_size: float = 0.0
+    min_order_amount: float = 0.0
     fee_pct: float = 0.26
     duplicate: bool = False
     now: datetime = field(default_factory=utcnow)
@@ -138,8 +139,9 @@ class RiskManager:
                 "insufficient available balance")
         require("minimum_order_size", intent.amount >= context.min_order_size,
                 f"order below exchange minimum ({context.min_order_size})")
-        require("minimum_notional", is_closing or notional >= 1.0,
-                "order notional is too small to be economically meaningful")
+        minimum_notional = max(1.0, context.min_order_amount)
+        require("minimum_notional", is_closing or notional >= minimum_notional,
+                f"order notional is below the exchange minimum ({minimum_notional})")
 
         # 5. Per-trade risk (stop-based when provided, conservative proxy otherwise)
         if intent.stop_price > 0:

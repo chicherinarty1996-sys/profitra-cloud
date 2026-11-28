@@ -186,6 +186,7 @@ class ProfitRaApplication:
             intent, ticker,
             min_order_size=instrument.get("min_order_size", 0.0),
             fee_pct=instrument.get("fee_pct", 0.26),
+            min_order_amount=instrument.get("min_order_amount", 0.0),
             prices=prices,
         )
         if result.status not in ("FILLED", "PARTIAL") or result.fill is None:
@@ -473,7 +474,7 @@ class ProfitRaApplication:
             )
             execution = await self.execution.submit(
                 intent, ticker, min_order_size=instrument.get("min_order_size", 0.0),
-                prices=prices,
+                min_order_amount=instrument.get("min_order_amount", 0.0), prices=prices,
             )
             added += int(execution.status in ("FILLED", "PARTIAL"))
         return added
@@ -538,7 +539,7 @@ class ProfitRaApplication:
             )
             execution = await self.execution.submit(
                 intent, ticker, min_order_size=instrument.get("min_order_size", 0.0),
-                prices=prices,
+                min_order_amount=instrument.get("min_order_amount", 0.0), prices=prices,
             )
             changed += int(execution.status in ("FILLED", "PARTIAL"))
         return changed
@@ -662,6 +663,7 @@ class ProfitRaApplication:
             intent, opportunity.ticker,
             min_order_size=instrument.get("min_order_size", 0.0),
             fee_pct=instrument.get("fee_pct", 0.26),
+            min_order_amount=instrument.get("min_order_amount", 0.0),
             prices=prices,
         )
         if execution.status == "BLOCKED":
@@ -683,6 +685,7 @@ class ProfitRaApplication:
             return {
                 "min_order_size": row.min_order_size, "fee_pct": row.fee_pct,
                 "price_precision": row.price_precision,
+                "min_order_amount": float((row.meta or {}).get("min_order_amount", 0) or 0),
             }
 
     @staticmethod

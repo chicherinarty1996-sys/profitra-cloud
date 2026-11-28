@@ -126,6 +126,15 @@ idempotency and restart-safe cash.
 - There is **no proven edge**. PAPER entries are exploratory, and the five
   strategy families are RESEARCH/inactive unless explicitly promoted. Past
   PAPER or backtest results never guarantee future outcomes.
+- At 10 USD capital and a 60% position cap (≈6 USD), every entry must clear
+  Bybit's **≈5 USD minimum order amount**. Round-trip costs are ≈0.64% of
+  notional, so a 1% ATR target needs roughly a 53% target-hit rate to break even.
+  There is no measured hit rate, so profitability is unproven.
+- Backtests are **research-only**: they test strategy signals with realistic
+  costs and next-bar execution, but do **not** replay the deployed PAPER policy
+  (exploratory entries, ATR exits, grid/pairs, risk gates). `POST
+  /strategies/validate` adds train/validation/walk-forward checks for a single
+  research strategy; it is not a validation of bot PnL.
 - The deployment uses no paid cloud VM or VM-like runtime. GitHub Actions,
   Cloudflare and Neon are used within their free allowances; exceeding an
   allowance could still incur charges, so usage should be watched.

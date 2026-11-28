@@ -99,6 +99,8 @@ class PerformanceLearner:
         for trade in trades:
             reason = trade.entry_reason or {}
             entry = {
+                "trade_id": str(trade.id),
+                "closed_at": ensure_aware(trade.closed_at).isoformat(),
                 "pnl": float(trade.pnl or 0),
                 "strategy": str(reason.get("strategy_id") or "unknown"),
                 "confidence": float(reason.get("confidence") or 0.5),
@@ -134,11 +136,21 @@ class PerformanceLearner:
                     f"Не открывать сделки с признаком '{subject}' ({category}) без "
                     "повторной проверки: на истории PAPER проигрышных сделок больше 55%."
                 )
+                previous_evidence = dict((by_key.get((category, subject)).evidence or {})
+                                         if by_key.get((category, subject)) else {})
+                newest_trade = max(items, key=lambda i: i["closed_at"])
+                has_new_support = (
+                    previous_evidence.get("last_support_trade_id") != newest_trade["trade_id"]
+                )
                 evidence = {
                     "sample": len(items), "win_rate": round(win_rate, 3),
                     "avg_pnl": round(avg_pnl, 4),
-                    "verified_at": now.isoformat(),
-                    "last_support_cycle": cycle,
+                    "verified_at": now.isoformat() if has_new_support
+                    else previous_evidence.get("verified_at", now.isoformat()),
+                    "last_support_cycle": cycle if has_new_support
+                    else int(previous_evidence.get("last_support_cycle") or cycle),
+                    "last_support_trade_id": newest_trade["trade_id"],
+                    "last_support_at": newest_trade["closed_at"],
                 }
                 row = by_key.get((category, subject))
                 if row is None:

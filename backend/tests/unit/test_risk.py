@@ -64,6 +64,15 @@ async def test_insufficient_balance_and_minimum_size(bus):
     assert tiny.checks["minimum_order_size"] is False
 
 
+async def test_exchange_minimum_notional_blocks_small_order(bus):
+    risk = await make_risk(bus)
+    ctx = await base_context(min_order_amount=5.0)
+    decision = await risk.evaluate(intent(amount=0.01), ctx)
+    assert not decision.approved
+    assert decision.checks["minimum_notional"] is False
+    assert "5" in decision.reason
+
+
 async def test_stale_quote_blocked(bus):
     risk = await make_risk(bus)
     stale = make_ticker(age_seconds=600)

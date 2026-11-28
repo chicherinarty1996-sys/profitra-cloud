@@ -70,15 +70,24 @@ class BybitPublicProvider:
         return await retry_async(call, attempts=2, base_delay=0.4,
                                  exceptions=(ProviderUnavailableError,))
 
-    def _ticker_from(self, symbol: str, data: dict[str, Any]) -> Ticker:
+    def _ticker_from(self, symbol: str, data: dict[str, Any], exchange_ts: object = None) -> Ticker:
         last = safe_float(data.get("lastPrice"))
         change = safe_float(data.get("price24hPcnt")) * 100
+        ts = datetime.now(UTC)
+        try:
+            if exchange_ts is not None and int(exchange_ts) > 0:
+                candidate = datetime.fromtimestamp(int(exchange_ts) / 1000, tz=UTC)
+                if candidate <= ts:
+                    ts = candidate
+        except (TypeError, ValueError):
+            pass
         return Ticker(
             symbol=from_exchange_symbol(symbol, "bybit"),
             last=last, bid=safe_float(data.get("bid1Price")),
             ask=safe_float(data.get("ask1Price")),
-            volume_24h=safe_float(data.get("volume24h")),
-            change_pct=change, ts=datetime.now(UTC), source=self.name,
+            # Rank liquidity by quote turnover, not base-asset units.
+            volume_24h=safe_float(data.get("turnover24h")) or safe_float(data.get("volume24h")),
+            change_pct=change, ts=ts, source=self.name,
         )
 
     async def get_tickers(self, symbols: list[str]) -> list[Ticker]:
@@ -89,7 +98,9 @@ class BybitPublicProvider:
         for row in result.get("list") or []:
             if wanted and row.get("symbol") not in wanted:
                 continue
-            out.append(self._ticker_from(str(row.get("symbol", "")), row))
+            out.append(self._ticker_from(
+                str(row.get("symbol", "")), row, result.get("ts")
+            ))
         return out
 
     async def get_ticker(self, symbol: str) -> Ticker:
@@ -98,7 +109,7 @@ class BybitPublicProvider:
         rows = result.get("list") or []
         if not rows:
             raise DataError(f"no Bybit ticker for {ticker_symbol}")
-        return self._ticker_from(ticker_symbol, rows[0])
+        return self._ticker_from(ticker_symbol, rows[0], result.get("ts"))
 
     async def get_candles(self, symbol: str, interval_minutes: int = 60, limit: int = 200) -> list[Candle]:
         interval = _INTERVALS.get(interval_minutes, "60")
@@ -138,7 +149,12 @@ class BybitPublicProvider:
                     (item.get("lotSizeFilter") or {}).get("minOrderQty")),
                 "price_precision": int((item.get("priceFilter") or {}).get("priceScale", 8)),
                 "amount_precision": int((item.get("lotSizeFilter") or {}).get("qtyScale", 8)),
-                "fee_pct": self.settings.fee_pct, "meta": {"bybit_symbol": item.get("symbol", "")},
+                "fee_pct": self.settings.fee_pct,
+                "meta": {
+                    "bybit_symbol": item.get("symbol", ""),
+                    "min_order_amount": safe_float(
+                        (item.get("lotSizeFilter") or {}).get("minOrderAmt")),
+                },
             })
         return out
 

@@ -1,0 +1,20 @@
+name: Diagnose public market data sources
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe public endpoints
+        run: |
+          for url in \
+            "https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT" \
+            "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT" \
+            "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT" \
+            "https://api.exchange.coinbase.com/products/BTC-USDT/ticker" \
+            "https://api.kraken.com/0/public/Ticker?pair=XBTUSDT" \
+            "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"; do
+            code=$(curl -s -o /tmp/probe.out -w '%{http_code}' --max-time 15 "$url")
+            echo "PROBE $url -> $code $(head -c 100 /tmp/probe.out | tr '\n' ' ')"
+          done

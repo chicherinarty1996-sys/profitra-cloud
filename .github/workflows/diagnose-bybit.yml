@@ -4,22 +4,17 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
-      - name: Probe Bybit relays round 2
+      - name: Probe Bybit over Tor
         run: |
-          T='https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT'
-          E=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1],safe=''))" "$T")
-          for url in \
-            "https://api-bybit-com.translate.goog/v5/market/tickers?category=spot&symbol=BTCUSDT&_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en" \
-            "https://api.allorigins.win/get?url=$E" \
-            "https://cors.eu.org/$T" \
-            "https://test.cors.workers.dev/?$T" \
-            "https://api.cors.lol/?url=$E" \
-            "https://proxy.corsfix.com/?$T" \
-            "https://cors.isomorphic-git.org/$T" \
-            "https://yacdn.org/proxy/$T"; do
-            code=$(curl -sL -o /tmp/p.out -w '%{http_code}' --max-time 20 "$url" || true)
-            echo "PROBE $url -> $code $(head -c 160 /tmp/p.out | tr '\n' ' ')"
+          sudo apt-get update -qq && sudo apt-get install -y -qq tor
+          sudo tor --SocksPort 9050 --ExitNodes '{de},{nl},{fr},{ch},{sg},{jp}' --StrictNodes 1 --Log 'notice stdout' > /tmp/tor.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -s --socks5-hostname 127.0.0.1:9050 https://checkip.amazonaws.com > /tmp/ip.txt 2>/dev/null && [ -s /tmp/ip.txt ]; then break; fi
+            sleep 2
           done
-          echo "IPv6 direct: $(curl -6 -s -o /tmp/p6.out -w '%{http_code}' --max-time 20 'https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT' || true)"
+          echo "tor ip: $(cat /tmp/ip.txt 2>/dev/null || echo none)"
+          code=$(curl -s --socks5-hostname 127.0.0.1:9050 -o /tmp/bybit.json -w '%{http_code}' --max-time 30 'https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT' || true)
+          echo "Bybit over Tor -> $code $(head -c 200 /tmp/bybit.json | tr '\n' ' ')"
+          tail -n 5 /tmp/tor.log

@@ -1,14 +1,12 @@
 name: PROFITRA cloud cycle
 
 # Scheduled one-shot runner: no VM, no card, no user computer.
-# Private repositories include 2,000 free Linux minutes/month; a 30-minute
-# schedule with ~1-2 minute jobs stays within that allowance. Public repos are unlimited.
+# The repository is public, so GitHub Actions minutes are unlimited.
+# This is the authoritative PAPER cycle; all market data comes from Bybit
+# through a short-lived Tor SOCKS route with non-US exit nodes.
 on:
-  # The Yandex timer still fires every 10 minutes, but its function runs the
-  # previous code and can no longer reach the rotated Neon database. This
-  # scheduled workflow is now the authoritative PAPER cycle.
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 concurrency:

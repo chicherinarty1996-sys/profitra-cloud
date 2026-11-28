@@ -5,6 +5,8 @@ name: PROFITRA cloud cycle
 # This is the authoritative PAPER cycle; all market data comes from Bybit
 # through a short-lived Tor SOCKS route with non-US exit nodes.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
